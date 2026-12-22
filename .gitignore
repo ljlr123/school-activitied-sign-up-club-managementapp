@@ -1,0 +1,28 @@
+# HarmonyOS / DevEco build output
+app/build/
+app/.hvigor/
+app/.idea/
+app/oh_modules/
+app/entry/build/
+app/entry/oh_modules/
+app/local.properties
+app/**/.cxx/
+app/**/build/
+*.hap
+*.hsp
+*.har
+*.app
+
+# Local tooling and downloads
+tools/
+*.log
+
+# Cangjie compiled output
+cangjie_core/build/
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db

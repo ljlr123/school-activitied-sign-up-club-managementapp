@@ -1,0 +1,166 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const appRoot = path.join(root, 'app');
+const problems = [];
+let checked = 0;
+
+function check(condition, message) {
+  checked++;
+  if (!condition) {
+    problems.push(message);
+  }
+}
+
+function readText(file) {
+  return fs.readFileSync(file, 'utf8');
+}
+
+function parseJson5(file) {
+  const source = readText(file);
+  return new Function('return (' + source + ')')();
+}
+
+function walk(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'build' || entry.name === '.hvigor') {
+        continue;
+      }
+      walk(full, out);
+    } else {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+const required = [
+  'app/build-profile.json5',
+  'app/AppScope/app.json5',
+  'app/hvigorfile.ts',
+  'app/oh-package.json5',
+  'app/hvigor/hvigor-config.json5',
+  'app/entry/build-profile.json5',
+  'app/entry/hvigorfile.ts',
+  'app/entry/oh-package.json5',
+  'app/entry/src/main/module.json5',
+  'app/entry/src/main/ets/entryability/EntryAbility.ets',
+  'app/entry/src/main/ets/pages/Index.ets',
+  'app/entry/src/main/ets/store/CampusStore.ets',
+  'app/entry/src/main/ets/domain/CampusRules.ts',
+  'app/entry/src/main/resources/base/profile/main_pages.json',
+  'tests/campus-rules.test.mjs',
+  'cangjie_core/src/main.cj',
+  'cangjie_core/build/campus_core.exe'
+];
+for (const relative of required) {
+  check(fs.existsSync(path.join(root, relative)), '缺少必需文件: ' + relative);
+}
+
+let appConfig = null;
+let moduleConfig = null;
+let pagesConfig = null;
+try {
+  appConfig = parseJson5(path.join(root, 'app/AppScope/app.json5'));
+  check(typeof appConfig.app?.bundleName === 'string' && appConfig.app.bundleName.length > 0,
+    'app.json5 缺少 app.bundleName');
+  check(typeof appConfig.app?.label === 'string', 'app.json5 缺少 app.label');
+} catch (error) {
+  problems.push('app.json5 不是可解析的 JSON5: ' + error.message);
+}
+
+try {
+  moduleConfig = parseJson5(path.join(root, 'app/entry/src/main/module.json5'));
+  const module = moduleConfig.module;
+  check(module?.type === 'entry', 'module.json5 的 module.type 应为 entry');
+  check(module?.mainElement === 'EntryAbility', 'module.json5 的 mainElement 应为 EntryAbility');
+  check(Array.isArray(module?.abilities) && module.abilities.length > 0, 'module.json5 缺少 abilities');
+  if (Array.isArray(module?.abilities)) {
+    for (const ability of module.abilities) {
+      if (ability.srcEntry) {
+        const entryPath = path.join(appRoot, 'entry/src/main', ability.srcEntry);
+        check(fs.existsSync(entryPath), 'ability.srcEntry 不存在: ' + ability.srcEntry);
+      }
+    }
+  }
+  if (Array.isArray(module?.extensionAbilities)) {
+    for (const ability of module.extensionAbilities) {
+      if (ability.srcEntry) {
+        const entryPath = path.join(appRoot, 'entry/src/main', ability.srcEntry);
+        check(fs.existsSync(entryPath), 'extensionAbility.srcEntry 不存在: ' + ability.srcEntry);
+      }
+    }
+  }
+} catch (error) {
+  problems.push('module.json5 不是可解析的 JSON5: ' + error.message);
+}
+
+try {
+  pagesConfig = parseJson5(path.join(root, 'app/entry/src/main/resources/base/profile/main_pages.json'));
+  check(Array.isArray(pagesConfig.src) && pagesConfig.src.includes('pages/Index'),
+    'main_pages.json 必须注册 pages/Index');
+  for (const page of (pagesConfig.src ?? [])) {
+    const pageFile = path.join(appRoot, 'entry/src/main/ets', page + '.ets');
+    check(fs.existsSync(pageFile), 'main_pages.json 指向的页面不存在: ' + page);
+  }
+} catch (error) {
+  problems.push('main_pages.json 解析失败: ' + error.message);
+}
+
+const etsDir = path.join(appRoot, 'entry/src/main/ets');
+if (fs.existsSync(etsDir)) {
+  const etsFiles = walk(etsDir).filter((file) => file.endsWith('.ets') || file.endsWith('.ts'));
+  for (const file of etsFiles) {
+    const text = readText(file);
+    const trimmed = text.trim();
+    if (!trimmed.endsWith('}') && !trimmed.endsWith(';')) {
+      problems.push('文件似乎被截断: ' + path.relative(root, file));
+    }
+    for (const match of text.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+      const spec = match[1];
+      if (!spec.startsWith('.')) {
+        continue;
+      }
+      const base = path.resolve(path.dirname(file), spec);
+      const candidates = [base, base + '.ets', base + '.ts', base + '.js', base + '.d.ts'];
+      check(candidates.some((candidate) => fs.existsSync(candidate)),
+        '相对导入找不到目标: ' + spec + '，来自 ' + path.relative(root, file));
+    }
+    if (file.endsWith('Index.ets')) {
+      check(text.includes('@Entry'), 'Index.ets 缺少 @Entry');
+      check(text.includes('@Component'), 'Index.ets 缺少 @Component');
+      check(!text.includes('Hello World'), 'Index.ets 仍是空模板');
+      check(text.includes('campusStore'), 'Index.ets 没有接入 CampusStore');
+    }
+  }
+  check(etsFiles.length >= 4, 'ets 源文件太少，可能是模板未写完整');
+}
+
+const entryAbility = path.join(etsDir, 'entryability/EntryAbility.ets');
+if (fs.existsSync(entryAbility)) {
+  const text = readText(entryAbility);
+  check(text.includes('campusStore.init'), 'EntryAbility 没有在加载页面前初始化存储');
+  check(text.includes("loadContent('pages/Index'"), 'EntryAbility 没有加载 pages/Index');
+}
+
+const store = path.join(etsDir, 'store/CampusStore.ets');
+if (fs.existsSync(store)) {
+  const text = readText(store);
+  check(text.includes('getPreferences'), 'CampusStore 没有使用 preferences 持久化');
+  check(text.includes('persist'), 'CampusStore 没有持久化方法');
+}
+
+if (problems.length === 0) {
+  console.log('STATIC CHECK PASSED: ' + checked + ' checks');
+  console.log('App structure, resource pointers, local imports and source markers look consistent.');
+} else {
+  console.error('STATIC CHECK FAILED: ' + problems.length + ' problem(s)');
+  for (const problem of problems) {
+    console.error('- ' + problem);
+  }
+  process.exitCode = 1;
+}
