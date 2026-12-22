@@ -52,7 +52,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 | `20241002` | 李同学 | `club_admin` | `club_cs` 星火计算机协会 |
 | `20241003` | 周同学 | `club_admin` | `club_photo` 光影摄影社 |
 | `20241004` | 赵同学 | `club_admin` | `club_volunteer` 青年志愿者协会 |
-| `T0001` | 张老师 | `system_admin` | 全部社团 |
+| `T0001` | 余老师 | `system_admin` | 全部社团 |
 
 `seed_student_0..31` 只是名单填充用户，没有 `auth_credentials` 行，不能登录。
 

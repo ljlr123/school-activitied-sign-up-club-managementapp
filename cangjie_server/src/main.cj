@@ -853,7 +853,7 @@ class CampusService {
         this.addSeedUser("u_li", "李同学", "20241002", "club_admin", "计算机学院")
         this.addSeedUser("u_zhou", "周同学", "20241003", "club_admin", "设计学院")
         this.addSeedUser("u_zhao", "赵同学", "20241004", "club_admin", "外国语学院")
-        this.addSeedUser("u_admin", "张老师", "T0001", "system_admin", "学生工作处")
+        this.addSeedUser("u_admin", "余老师", "T0001", "system_admin", "学生工作处")
         for (i in 0..oldNames.size) {
             var college = "人文学院"
             if (i % 2 == 0) {
