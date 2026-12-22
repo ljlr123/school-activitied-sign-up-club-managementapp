@@ -55,13 +55,11 @@ class AuthContext {
     let ok: Bool
     let userId: String
     let role: String
-    let clubId: String
 
-    init(ok: Bool, userId: String, role: String, clubId: String) {
+    init(ok: Bool, userId: String, role: String) {
         this.ok = ok
         this.userId = userId
         this.role = role
-        this.clubId = clubId
     }
 }
 
@@ -108,6 +106,19 @@ func currentMillis(): Int64 {
 
 func passwordIterations(): Int64 {
     return 600000
+}
+
+func roleRank(role: String): Int64 {
+    if (role == "system_admin") {
+        return 2
+    }
+    if (role == "club_admin") {
+        return 1
+    }
+    if (role == "student") {
+        return 0
+    }
+    return -1
 }
 
 func sqlText(value: String): String {
@@ -444,6 +455,13 @@ func outcomeStatus(outcome: Outcome): String {
     if (outcome.code == "role_denied") {
         return "403 Forbidden"
     }
+    if (outcome.code == "invalid_role") {
+        return "400 Bad Request"
+    }
+    if (outcome.code == "last_system_admin" || outcome.code == "club_assignment_required" ||
+        outcome.code == "signup_not_active" || outcome.code == "activity_started") {
+        return "409 Conflict"
+    }
     if (outcome.code == "internal_error") {
         return "500 Internal Server Error"
     }
@@ -670,6 +688,9 @@ class CampusService {
         this.db.exec("PRAGMA foreign_keys = ON")
         this.ensureSchema()
         this.ensureAuthSchema()
+        if (this.db.queryInt("PRAGMA user_version") < 3) {
+            this.migrateToV3(currentMillis())
+        }
         if (this.db.queryInt("SELECT COUNT(*) FROM users") == 0) {
             let now = currentMillis()
             let outcome = this.resetDemo(now)
@@ -703,12 +724,58 @@ class CampusService {
             "CREATE TABLE IF NOT EXISTS auth_sessions (session_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL)",
             "CREATE TABLE IF NOT EXISTS auth_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, event TEXT NOT NULL, created_at INTEGER NOT NULL)",
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_student_id ON users(student_id)",
-            "CREATE INDEX IF NOT EXISTS ix_auth_sessions_user ON auth_sessions(user_id)",
-            "PRAGMA user_version = 2"
+            "CREATE INDEX IF NOT EXISTS ix_auth_sessions_user ON auth_sessions(user_id)"
         ]
         for (statement in statements) {
             this.db.exec(statement)
         }
+    }
+
+    func migrateToV3(now: Int64): Unit {
+        this.db.exec("PRAGMA foreign_keys = OFF")
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            this.db.exec("CREATE TABLE IF NOT EXISTS club_admins (club_id TEXT NOT NULL REFERENCES clubs(club_id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE, assigned_at INTEGER NOT NULL, assigned_by TEXT, PRIMARY KEY (club_id, user_id))")
+            this.db.exec("INSERT OR IGNORE INTO club_admins(club_id,user_id,assigned_at,assigned_by) SELECT club_id,leader_id," + now.toString() + ",'migration' FROM clubs WHERE leader_id <> ''")
+
+            this.db.exec("CREATE TABLE users_v3 (user_id TEXT PRIMARY KEY, name TEXT NOT NULL, student_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('student','club_admin','system_admin')), college TEXT NOT NULL)")
+            this.db.exec("INSERT INTO users_v3(user_id,name,student_id,role,college) SELECT user_id,name,student_id,CASE role WHEN 'leader' THEN 'club_admin' WHEN 'admin' THEN 'system_admin' ELSE 'student' END,college FROM users")
+            this.db.exec("DROP TABLE users")
+            this.db.exec("ALTER TABLE users_v3 RENAME TO users")
+            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_student_id ON users(student_id)")
+
+            this.db.exec("CREATE TABLE clubs_v3 (club_id TEXT PRIMARY KEY, name TEXT NOT NULL, intro TEXT NOT NULL, accent TEXT NOT NULL)")
+            this.db.exec("INSERT INTO clubs_v3(club_id,name,intro,accent) SELECT club_id,name,intro,accent FROM clubs")
+            this.db.exec("DROP TABLE clubs")
+            this.db.exec("ALTER TABLE clubs_v3 RENAME TO clubs")
+
+            this.db.exec("CREATE TABLE signups_v3 (signup_id INTEGER PRIMARY KEY AUTOINCREMENT, activity_id INTEGER NOT NULL REFERENCES activities(activity_id), user_id TEXT NOT NULL REFERENCES users(user_id), state TEXT NOT NULL CHECK (state IN ('active','cancelled','removed')), created_at INTEGER NOT NULL, cancelled_at INTEGER NOT NULL DEFAULT 0, checked_in INTEGER NOT NULL DEFAULT 0 CHECK (checked_in IN (0,1)), removed_at INTEGER NOT NULL DEFAULT 0, removed_by TEXT)")
+            this.db.exec("INSERT INTO signups_v3(signup_id,activity_id,user_id,state,created_at,cancelled_at,checked_in,removed_at,removed_by) SELECT signup_id,activity_id,user_id,state,created_at,cancelled_at,checked_in,0,NULL FROM signups")
+            this.db.exec("DROP TABLE signups")
+            this.db.exec("ALTER TABLE signups_v3 RENAME TO signups")
+            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_signup_active ON signups(activity_id, user_id) WHERE state = 'active'")
+            this.db.exec("CREATE INDEX IF NOT EXISTS ix_signups_activity ON signups(activity_id, state)")
+
+            let fkErrors = this.db.queryInt("SELECT COUNT(*) FROM pragma_foreign_key_check")
+            if (fkErrors != 0) {
+                throw Exception("v3 migration foreign key check failed: " + fkErrors.toString())
+            }
+            this.db.exec("PRAGMA user_version = 3")
+            this.db.exec("COMMIT")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Keep the original migration error.
+            }
+            try {
+                this.db.exec("PRAGMA foreign_keys = ON")
+            } catch (e3: Exception) {
+                // Best effort restore.
+            }
+            throw Exception("v3 migration failed: " + e.message)
+        }
+        this.db.exec("PRAGMA foreign_keys = ON")
     }
 
     func seedPassword(): String {
@@ -744,16 +811,18 @@ class CampusService {
             [textParam(userId), textParam(event), intParam(now)])
     }
 
-    func addSeedUser(userId: String, name: String, studentId: String, role: String, college: String, clubId: String): Unit {
-        this.db.exec("INSERT INTO users(user_id,name,student_id,role,college,club_id) VALUES(" +
+    func addSeedUser(userId: String, name: String, studentId: String, role: String, college: String): Unit {
+        this.db.exec("INSERT INTO users(user_id,name,student_id,role,college) VALUES(" +
             sqlText(userId) + "," + sqlText(name) + "," + sqlText(studentId) + "," + sqlText(role) + "," +
-            sqlText(college) + "," + sqlText(clubId) + ")")
+            sqlText(college) + ")")
     }
 
     func addSeedClub(clubId: String, name: String, intro: String, leaderId: String, accent: String): Unit {
-        this.db.exec("INSERT INTO clubs(club_id,name,intro,leader_id,accent) VALUES(" +
-            sqlText(clubId) + "," + sqlText(name) + "," + sqlText(intro) + "," + sqlText(leaderId) + "," +
+        this.db.exec("INSERT INTO clubs(club_id,name,intro,accent) VALUES(" +
+            sqlText(clubId) + "," + sqlText(name) + "," + sqlText(intro) + "," +
             sqlText(accent) + ")")
+        this.db.exec("INSERT INTO club_admins(club_id,user_id,assigned_at,assigned_by) VALUES(" +
+            sqlText(clubId) + "," + sqlText(leaderId) + "," + currentMillis().toString() + ",'seed')")
     }
 
     func addSeedActivity(clubId: String, title: String, summary: String, location: String, startAt: Int64,
@@ -780,17 +849,17 @@ class CampusService {
             "魏然", "陶然", "姜楠", "戚可", "谢明", "邹雨", "潘越", "高远"
         ]
 
-        this.addSeedUser("u_wang", "王同学", "20241001", "student", "计算机学院", "")
-        this.addSeedUser("u_li", "李同学", "20241002", "leader", "计算机学院", "club_cs")
-        this.addSeedUser("u_zhou", "周同学", "20241003", "leader", "设计学院", "club_photo")
-        this.addSeedUser("u_zhao", "赵同学", "20241004", "leader", "外国语学院", "club_volunteer")
-        this.addSeedUser("u_admin", "张老师", "T0001", "admin", "学生工作处", "")
+        this.addSeedUser("u_wang", "王同学", "20241001", "student", "计算机学院")
+        this.addSeedUser("u_li", "李同学", "20241002", "club_admin", "计算机学院")
+        this.addSeedUser("u_zhou", "周同学", "20241003", "club_admin", "设计学院")
+        this.addSeedUser("u_zhao", "赵同学", "20241004", "club_admin", "外国语学院")
+        this.addSeedUser("u_admin", "张老师", "T0001", "system_admin", "学生工作处")
         for (i in 0..oldNames.size) {
             var college = "人文学院"
             if (i % 2 == 0) {
                 college = "计算机学院"
             }
-            this.addSeedUser("seed_student_" + i.toString(), oldNames[i], (20241101 + i).toString(), "student", college, "")
+            this.addSeedUser("seed_student_" + i.toString(), oldNames[i], (20241101 + i).toString(), "student", college)
         }
 
         this.addSeedClub("club_cs", "星火计算机协会", "用代码解决真实问题，让每一次灵感都被看见。", "u_li", "#2F6BFF")
@@ -819,6 +888,7 @@ class CampusService {
             this.db.exec("DELETE FROM auth_events")
             this.db.exec("DELETE FROM auth_sessions")
             this.db.exec("DELETE FROM auth_credentials")
+            this.db.exec("DELETE FROM club_admins")
             this.db.exec("DELETE FROM signups")
             this.db.exec("DELETE FROM activities")
             this.db.exec("DELETE FROM clubs")
@@ -857,22 +927,21 @@ class CampusService {
 
     func authenticateToken(token: String, now: Int64): AuthContext {
         if (token.size == 0) {
-            return AuthContext(false, "", "", "")
+            return AuthContext(false, "", "")
         }
         let tokenHash = sha256Hex(token)
         let userId = this.db.queryTextBound("SELECT user_id FROM auth_sessions WHERE token_hash = ? AND revoked_at = 0 AND expires_at > ?",
             [textParam(tokenHash), intParam(now)])
         if (userId.size == 0) {
-            return AuthContext(false, "", "", "")
+            return AuthContext(false, "", "")
         }
         let role = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(userId)])
-        let clubId = this.db.queryTextBound("SELECT club_id FROM users WHERE user_id = ?", [textParam(userId)])
         if (role.size == 0) {
-            return AuthContext(false, "", "", "")
+            return AuthContext(false, "", "")
         }
         this.db.execBound("UPDATE auth_sessions SET last_seen_at = ? WHERE token_hash = ?",
             [intParam(now), textParam(tokenHash)])
-        return AuthContext(true, userId, role, clubId)
+        return AuthContext(true, userId, role)
     }
 
     func revokeSession(token: String, userId: String, now: Int64): Outcome {
@@ -931,7 +1000,7 @@ class CampusService {
                 this.db.exec("ROLLBACK")
                 return LoginResult(false, "internal_error", "注册失败，请稍后重试", "", 0)
             }
-            this.db.execBound("INSERT INTO users(user_id,name,student_id,role,college,club_id) VALUES(?,?,?,'student',?,'')",
+            this.db.execBound("INSERT INTO users(user_id,name,student_id,role,college) VALUES(?,?,?,'student',?)",
                 [textParam(userId), textParam(cleanName), textParam(cleanId), textParam(cleanCollege)])
             this.db.execBound("INSERT INTO auth_credentials(user_id,password_hash,password_salt,iterations,algorithm,created_at,failed_attempts,locked_until) VALUES(?,?,?,?,?,?,0,0)",
                 [textParam(userId), textParam(hash), textParam(salt), intParam(iterations),
@@ -1020,15 +1089,16 @@ class CampusService {
                 this.db.exec("ROLLBACK")
                 return Outcome(false, "user_missing", "请先登录后再报名")
             }
-            if (role != "student") {
-                this.db.exec("ROLLBACK")
-                return Outcome(false, "role_denied", "只有学生账号可以报名")
-            }
             let key = sqlText(activityId)
             let activityCount = this.db.queryInt("SELECT COUNT(*) FROM activities WHERE 'act_' || activity_id = " + key)
             if (activityCount == 0) {
                 this.db.exec("ROLLBACK")
                 return Outcome(false, "activity_missing", "这个活动不存在")
+            }
+            let removedByAdmin = this.db.queryInt("SELECT COUNT(*) FROM signups s JOIN activities a ON a.activity_id = s.activity_id WHERE 'act_' || a.activity_id = " + key + " AND s.user_id = " + sqlText(userId) + " AND s.state = 'removed'")
+            if (removedByAdmin > 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "removed_by_admin", "你已被管理员清退，不能再次报名这个活动")
             }
             let state = this.db.queryText("SELECT state FROM activities WHERE 'act_' || activity_id = " + key)
             if (state != "open") {
@@ -1111,7 +1181,7 @@ class CampusService {
         }
     }
 
-    func publishActivity(userId: String, title: String, location: String, summary: String, capacity: Int64, now: Int64): Outcome {
+    func publishActivity(userId: String, clubId: String, title: String, location: String, summary: String, capacity: Int64, now: Int64): Outcome {
         this.db.exec("BEGIN IMMEDIATE")
         try {
             let role = this.db.queryText("SELECT role FROM users WHERE user_id = " + sqlText(userId))
@@ -1119,15 +1189,23 @@ class CampusService {
                 this.db.exec("ROLLBACK")
                 return Outcome(false, "user_missing", "请先登录后再发布")
             }
-            if (role != "leader") {
+            if (roleRank(role) < 1) {
                 this.db.exec("ROLLBACK")
-                return Outcome(false, "role_denied", "只有社团负责人可以发布活动")
+                return Outcome(false, "role_denied", "只有社团管理员或系统管理员可以发布活动")
             }
-            let clubId = this.db.queryText("SELECT club_id FROM users WHERE user_id = " + sqlText(userId))
-            let clubCount = this.db.queryInt("SELECT COUNT(*) FROM clubs WHERE club_id = " + sqlText(clubId))
-            if (clubId.size == 0 || clubCount == 0) {
+            let targetClubId = clubId.trimAscii()
+            let clubCount = this.db.queryIntBound("SELECT COUNT(*) FROM clubs WHERE club_id = ?", [textParam(targetClubId)])
+            if (targetClubId.size == 0 || clubCount == 0) {
                 this.db.exec("ROLLBACK")
-                return Outcome(false, "club_missing", "社团负责人还没有绑定社团")
+                return Outcome(false, "club_missing", "请选择要发布活动的社团")
+            }
+            if (role != "system_admin") {
+                let assigned = this.db.queryIntBound("SELECT COUNT(*) FROM club_admins WHERE club_id = ? AND user_id = ?",
+                    [textParam(targetClubId), textParam(userId)])
+                if (assigned == 0) {
+                    this.db.exec("ROLLBACK")
+                    return Outcome(false, "role_denied", "只能发布所属社团的活动")
+                }
             }
             let cleanTitle = title.trimAscii()
             let cleanLocation = location.trimAscii()
@@ -1153,7 +1231,7 @@ class CampusService {
                 finalSummary = "活动详情稍后补充，记得先占一个名额。"
             }
             this.db.exec("INSERT INTO activities(club_id,title,summary,location,start_at,end_at,sign_start_at,sign_end_at,capacity,state,tag,created_at) VALUES(" +
-                sqlText(clubId) + "," + sqlText(cleanTitle) + "," + sqlText(finalSummary) + "," + sqlText(cleanLocation) + "," +
+                sqlText(targetClubId) + "," + sqlText(cleanTitle) + "," + sqlText(finalSummary) + "," + sqlText(cleanLocation) + "," +
                 startAt.toString() + "," + endAt.toString() + "," + now.toString() + "," + signEndAt.toString() + "," +
                 capacity.toString() + ",'open','新发布'," + now.toString() + ")")
             this.db.exec("COMMIT")
@@ -1169,11 +1247,26 @@ class CampusService {
     }
 
     func userJson(userId: String): String {
-        return this.db.queryText("SELECT json_object('id',user_id,'name',name,'studentId',student_id,'role',role,'college',college,'clubId',club_id) FROM users WHERE user_id = " + sqlText(userId))
+        let sql = "SELECT json_object(" +
+            "'id',u.user_id," +
+            "'name',u.name," +
+            "'studentId',u.student_id," +
+            "'role',u.role," +
+            "'college',u.college," +
+            "'roles',CASE u.role " +
+            "WHEN 'system_admin' THEN json('[\"student\",\"club_admin\",\"system_admin\"]') " +
+            "WHEN 'club_admin' THEN json('[\"student\",\"club_admin\"]') " +
+            "ELSE json('[\"student\"]') END," +
+            "'managedClubIds',CASE u.role " +
+            "WHEN 'system_admin' THEN (SELECT COALESCE(json_group_array(c.club_id),'[]') FROM clubs c) " +
+            "WHEN 'club_admin' THEN (SELECT COALESCE(json_group_array(ca.club_id),'[]') FROM club_admins ca WHERE ca.user_id = u.user_id) " +
+            "ELSE json('[]') END" +
+            ") FROM users u WHERE u.user_id = " + sqlText(userId)
+        return this.db.queryText(sql)
     }
 
     func clubsJson(): String {
-        return this.db.queryText("SELECT COALESCE(json_group_array(json_object('id',club_id,'name',name,'intro',intro,'leaderId',leader_id,'accent',accent)), '[]') FROM clubs")
+        return this.db.queryText("SELECT COALESCE(json_group_array(json_object('id',c.club_id,'name',c.name,'intro',c.intro,'accent',c.accent,'adminIds',(SELECT COALESCE(json_group_array(ca.user_id),'[]') FROM club_admins ca WHERE ca.club_id = c.club_id))), '[]') FROM clubs c")
     }
 
     func activitiesJson(userId: String): String {
@@ -1194,7 +1287,8 @@ class CampusService {
             "'createdAt',a.created_at," +
             "'remainingSeats',MAX(a.capacity - (SELECT COUNT(*) FROM signups s WHERE s.activity_id = a.activity_id AND s.state = 'active'), 0)," +
             "'activeSignupCount',(SELECT COUNT(*) FROM signups s WHERE s.activity_id = a.activity_id AND s.state = 'active')," +
-            "'signedByMe',CASE WHEN EXISTS (SELECT 1 FROM signups s WHERE s.activity_id = a.activity_id AND s.user_id = " + uid + " AND s.state = 'active') THEN json('true') ELSE json('false') END" +
+            "'signedByMe',CASE WHEN EXISTS (SELECT 1 FROM signups s WHERE s.activity_id = a.activity_id AND s.user_id = " + uid + " AND s.state = 'active') THEN json('true') ELSE json('false') END," +
+            "'removedByMe',CASE WHEN EXISTS (SELECT 1 FROM signups s WHERE s.activity_id = a.activity_id AND s.user_id = " + uid + " AND s.state = 'removed') THEN json('true') ELSE json('false') END" +
             ")), '[]') FROM (SELECT * FROM activities ORDER BY activity_id DESC) a"
         return this.db.queryText(sql)
     }
@@ -1223,18 +1317,30 @@ class CampusService {
             this.activitiesJson(userId) + ",\"mySignups\":" + this.mySignupsJson(userId) + "}"
     }
 
+    func canManageClub(userId: String, role: String, clubId: String): Bool {
+        if (role == "system_admin") {
+            return true
+        }
+        if (role != "club_admin") {
+            return false
+        }
+        let assigned = this.db.queryIntBound("SELECT COUNT(*) FROM club_admins WHERE club_id = ? AND user_id = ?",
+            [textParam(clubId), textParam(userId)])
+        return assigned > 0
+    }
+
     func rosterPermission(userId: String, activityId: String): Outcome {
-        let userCount = this.db.queryInt("SELECT COUNT(*) FROM users WHERE user_id = " + sqlText(userId))
-        if (userCount == 0) {
+        let role = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(userId)])
+        if (role.size == 0) {
             return Outcome(false, "user_missing", "请先登录后再操作")
         }
-        let activityCount = this.db.queryInt("SELECT COUNT(*) FROM activities WHERE 'act_' || activity_id = " + sqlText(activityId))
-        if (activityCount == 0) {
+        let activityClub = this.db.queryTextBound("SELECT club_id FROM activities WHERE 'act_' || activity_id = ?",
+            [textParam(activityId)])
+        if (activityClub.size == 0) {
             return Outcome(false, "activity_missing", "这个活动不存在")
         }
-        let managed = this.db.queryInt("SELECT COUNT(*) FROM activities a JOIN clubs c ON c.club_id = a.club_id WHERE 'act_' || a.activity_id = " + sqlText(activityId) + " AND c.leader_id = " + sqlText(userId))
-        if (managed == 0) {
-            return Outcome(false, "role_denied", "只有本社团负责人可以查看报名名单")
+        if (!this.canManageClub(userId, role, activityClub)) {
+            return Outcome(false, "role_denied", "只有本社团管理员或系统管理员可以查看报名名单")
         }
         return Outcome(true, "ok", "名单已加载")
     }
@@ -1250,6 +1356,173 @@ class CampusService {
             "'checkedIn',CASE WHEN s.checked_in = 1 THEN json('true') ELSE json('false') END" +
             ")), '[]') FROM (SELECT s.*, u.name AS user_name, u.student_id AS user_student_id, u.college AS user_college FROM signups s JOIN activities a ON a.activity_id = s.activity_id JOIN users u ON u.user_id = s.user_id WHERE 'act_' || a.activity_id = " + sqlText(activityId) + " AND s.state = 'active' ORDER BY s.created_at ASC, s.signup_id ASC) s"
         return this.db.queryText(sql)
+    }
+
+    func removeSignup(operatorId: String, signupKey: String, now: Int64): Outcome {
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let operatorRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(operatorId)])
+            if (operatorRole.size == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "user_missing", "请先登录后再操作")
+            }
+            let signupId = this.db.queryIntBound("SELECT signup_id FROM signups WHERE 'sign_' || signup_id = ? AND state = 'active'",
+                [textParam(signupKey)])
+            if (signupId == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "signup_not_active", "这个报名已取消、已清退或不存在")
+            }
+            let activityClub = this.db.queryTextBound("SELECT a.club_id FROM signups s JOIN activities a ON a.activity_id = s.activity_id WHERE s.signup_id = ? AND s.state = 'active'",
+                [intParam(signupId)])
+            if (activityClub.size == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "activity_missing", "这个活动不存在")
+            }
+            if (!this.canManageClub(operatorId, operatorRole, activityClub)) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "role_denied", "只有本社团管理员或系统管理员可以清退报名者")
+            }
+            let startAt = this.db.queryIntBound("SELECT a.start_at FROM signups s JOIN activities a ON a.activity_id = s.activity_id WHERE s.signup_id = ?",
+                [intParam(signupId)])
+            if (now >= startAt) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "activity_started", "活动已经开始，不能清退报名者")
+            }
+            this.db.execBound("UPDATE signups SET state = 'removed', removed_at = ?, removed_by = ? WHERE signup_id = ? AND state = 'active'",
+                [intParam(now), textParam(operatorId), intParam(signupId)])
+            this.auditEvent(operatorId, "remove_signup", now)
+            this.db.exec("COMMIT")
+            return Outcome(true, "removed", "已清退该报名者")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+        }
+    }
+
+    func adminUsersJson(search: String): String {
+        let clean = search.trimAscii()
+        let pattern = "%" + clean + "%"
+        let sql = "SELECT COALESCE(json_group_array(json_object(" +
+            "'id',u.user_id," +
+            "'name',u.name," +
+            "'studentId',u.student_id," +
+            "'role',u.role," +
+            "'college',u.college," +
+            "'roles',CASE u.role " +
+            "WHEN 'system_admin' THEN json('[\"student\",\"club_admin\",\"system_admin\"]') " +
+            "WHEN 'club_admin' THEN json('[\"student\",\"club_admin\"]') " +
+            "ELSE json('[\"student\"]') END," +
+            "'managedClubIds',CASE u.role " +
+            "WHEN 'system_admin' THEN (SELECT COALESCE(json_group_array(c.club_id),'[]') FROM clubs c) " +
+            "WHEN 'club_admin' THEN (SELECT COALESCE(json_group_array(ca.club_id),'[]') FROM club_admins ca WHERE ca.user_id = u.user_id) " +
+            "ELSE json('[]') END" +
+            ")), '[]') FROM (SELECT * FROM users WHERE ? = '' OR name LIKE ? OR student_id LIKE ? ORDER BY user_id) u"
+        return this.db.queryTextBound(sql, [textParam(clean), textParam(pattern), textParam(pattern)])
+    }
+
+    func setUserRole(actorId: String, targetUserId: String, newRole: String, now: Int64): Outcome {
+        if (roleRank(newRole) < 0) {
+            return Outcome(false, "invalid_role", "未知的角色")
+        }
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let actorRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(actorId)])
+            if (actorRole != "system_admin") {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "role_denied", "只有系统管理员可以管理账号角色")
+            }
+            let currentRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(targetUserId)])
+            if (currentRole.size == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "user_missing", "这个账号不存在")
+            }
+            if (newRole == "club_admin") {
+                let clubCount = this.db.queryIntBound("SELECT COUNT(*) FROM club_admins WHERE user_id = ?",
+                    [textParam(targetUserId)])
+                if (clubCount == 0) {
+                    this.db.exec("ROLLBACK")
+                    return Outcome(false, "club_assignment_required", "请先为该账号分配至少一个社团")
+                }
+            }
+            if (currentRole == "system_admin" && newRole != "system_admin") {
+                let systemAdminCount = this.db.queryIntBound("SELECT COUNT(*) FROM users WHERE role = 'system_admin'", [])
+                if (systemAdminCount <= 1) {
+                    this.db.exec("ROLLBACK")
+                    return Outcome(false, "last_system_admin", "不能移除最后一个系统管理员")
+                }
+            }
+            if (newRole == "student") {
+                this.db.execBound("DELETE FROM club_admins WHERE user_id = ?", [textParam(targetUserId)])
+            }
+            this.db.execBound("UPDATE users SET role = ? WHERE user_id = ?",
+                [textParam(newRole), textParam(targetUserId)])
+            this.auditEvent(actorId, "role_changed", now)
+            this.db.exec("COMMIT")
+            return Outcome(true, "role_changed", "已更新账号的最高角色")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+        }
+    }
+
+    func changeClubAdmin(actorId: String, targetUserId: String, clubId: String, add: Bool, now: Int64): Outcome {
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let actorRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(actorId)])
+            if (actorRole != "system_admin") {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "role_denied", "只有系统管理员可以管理社团管理员")
+            }
+            let targetRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(targetUserId)])
+            if (targetRole.size == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "user_missing", "这个账号不存在")
+            }
+            let clubCount = this.db.queryIntBound("SELECT COUNT(*) FROM clubs WHERE club_id = ?", [textParam(clubId)])
+            if (clubCount == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "club_missing", "这个社团不存在")
+            }
+            if (add) {
+                this.db.execBound("INSERT OR IGNORE INTO club_admins(club_id,user_id,assigned_at,assigned_by) VALUES(?,?,?,?)",
+                    [textParam(clubId), textParam(targetUserId), intParam(now), textParam(actorId)])
+                if (targetRole == "student") {
+                    this.db.execBound("UPDATE users SET role = 'club_admin' WHERE user_id = ? AND role = 'student'",
+                        [textParam(targetUserId)])
+                }
+                this.auditEvent(actorId, "club_admin_added", now)
+                this.db.exec("COMMIT")
+                return Outcome(true, "club_admin_added", "已添加社团管理员")
+            }
+            this.db.execBound("DELETE FROM club_admins WHERE club_id = ? AND user_id = ?",
+                [textParam(clubId), textParam(targetUserId)])
+            if (targetRole == "club_admin") {
+                let remaining = this.db.queryIntBound("SELECT COUNT(*) FROM club_admins WHERE user_id = ?",
+                    [textParam(targetUserId)])
+                if (remaining == 0) {
+                    this.db.execBound("UPDATE users SET role = 'student' WHERE user_id = ? AND role = 'club_admin'",
+                        [textParam(targetUserId)])
+                }
+            }
+            this.auditEvent(actorId, "club_admin_removed", now)
+            this.db.exec("COMMIT")
+            return Outcome(true, "club_admin_removed", "已移除社团管理员")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+        }
     }
 }
 
@@ -1336,11 +1609,12 @@ func routeRequest(request: String, service: CampusService): String {
         return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
     }
     if (path == "/api/publish" && method == "POST") {
+        let clubId = queryValue(query, "clubId")
         let title = queryValue(query, "title")
         let location = queryValue(query, "location")
         let summary = queryValue(query, "summary")
         let capacity = parseIntSafe(queryValue(query, "capacity"))
-        let result = service.publishActivity(auth.userId, title, location, summary, capacity, now)
+        let result = service.publishActivity(auth.userId, clubId, title, location, summary, capacity, now)
         if (!result.ok) {
             return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }
@@ -1355,9 +1629,49 @@ func routeRequest(request: String, service: CampusService): String {
         let roster = service.rosterJson(activityId)
         return httpResponse("200 OK", "{\"ok\":true,\"code\":\"ok\",\"message\":\"名单已加载\",\"roster\":" + roster + "}")
     }
+    if (path == "/api/roster/remove" && method == "POST") {
+        let signupId = queryValue(query, "signupId")
+        let result = service.removeSignup(auth.userId, signupId, now)
+        if (!result.ok) {
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
+        }
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/admin/users" && method == "GET") {
+        if (auth.role != "system_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以查看用户与角色"))
+        }
+        let users = service.adminUsersJson(queryValue(query, "query"))
+        return httpResponse("200 OK", "{\"ok\":true,\"code\":\"ok\",\"message\":\"用户列表已加载\",\"users\":" + users + "}")
+    }
+    if (path == "/api/admin/users/role" && method == "POST") {
+        if (auth.role != "system_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以管理账号角色"))
+        }
+        let result = service.setUserRole(auth.userId, queryValue(query, "userId"), queryValue(query, "role"), now)
+        if (!result.ok) {
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
+        }
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/admin/clubs/admins" && method == "POST") {
+        if (auth.role != "system_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以管理社团管理员"))
+        }
+        let action = queryValue(query, "action")
+        if (action != "add" && action != "remove") {
+            return httpResponse("400 Bad Request", errorBody("bad_request", "action 只能是 add 或 remove"))
+        }
+        let result = service.changeClubAdmin(auth.userId, queryValue(query, "userId"),
+            queryValue(query, "clubId"), action == "add", now)
+        if (!result.ok) {
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
+        }
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
+    }
     if (path == "/api/reset" && method == "POST") {
-        if (auth.role != "admin") {
-            return httpResponse("403 Forbidden", errorBody("role_denied", "只有管理员可以重置演示数据"))
+        if (auth.role != "system_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以重置演示数据"))
         }
         let result = service.resetDemo(now)
         if (result.ok) {

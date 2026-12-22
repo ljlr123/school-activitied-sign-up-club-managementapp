@@ -10,6 +10,7 @@ interface ActivitySnapshot extends Activity {
   remainingSeats: number;
   activeSignupCount: number;
   signedByMe: boolean;
+  removedByMe: boolean;
 }
 
 interface CampusSnapshot {
@@ -27,6 +28,7 @@ interface ApiResponse {
   expiresAt?: number;
   snapshot?: CampusSnapshot;
   roster?: RosterEntry[];
+  users?: User[];
 }
 
 interface RosterResult {
@@ -34,6 +36,13 @@ interface RosterResult {
   code: string;
   message: string;
   roster: RosterEntry[];
+}
+
+export interface AdminUsersResult {
+  ok: boolean;
+  code: string;
+  message: string;
+  users: User[];
 }
 
 interface HttpReply {
@@ -233,6 +242,11 @@ class CampusStoreImpl {
     return activity !== null && activity.signedByMe;
   }
 
+  wasRemovedByAdmin(activityId: string): boolean {
+    const activity = this.findSnapshotActivity(activityId);
+    return activity !== null && activity.removedByMe === true;
+  }
+
   getMySignups(): Signup[] {
     if (this.snapshot.user === null) {
       return [];
@@ -242,16 +256,35 @@ class CampusStoreImpl {
 
   getLeaderActivities(): Activity[] {
     const user = this.snapshot.user;
-    if (user === null || user.role !== 'leader' || user.clubId.length === 0) {
+    if (user === null || user.managedClubIds.length === 0) {
       return [];
     }
     const result: Activity[] = [];
     for (let i = 0; i < this.snapshot.activities.length; i++) {
-      if (this.snapshot.activities[i].clubId === user.clubId) {
+      if (user.managedClubIds.indexOf(this.snapshot.activities[i].clubId) >= 0) {
         result.push(this.snapshot.activities[i]);
       }
     }
     return result;
+  }
+
+  getManagedClubs(): Club[] {
+    const user = this.snapshot.user;
+    if (user === null) {
+      return [];
+    }
+    const result: Club[] = [];
+    for (let i = 0; i < this.snapshot.clubs.length; i++) {
+      if (user.managedClubIds.indexOf(this.snapshot.clubs[i].id) >= 0) {
+        result.push(this.snapshot.clubs[i]);
+      }
+    }
+    return result;
+  }
+
+  canManageClub(clubId: string): boolean {
+    const user = this.snapshot.user;
+    return user !== null && user.managedClubIds.indexOf(clubId) >= 0;
   }
 
   async login(studentId: string, password: string): Promise<OpResult> {
@@ -353,13 +386,14 @@ class CampusStoreImpl {
     }
   }
 
-  async publishActivity(title: string, location: string, summary: string, capacity: number): Promise<CreateResult> {
+  async publishActivity(clubId: string, title: string, location: string, summary: string, capacity: number): Promise<CreateResult> {
     const user = this.getCurrentUser();
     if (user === null) {
       return { ok: false, code: 'user_missing', message: '请先登录后再发布', activityId: '' };
     }
     try {
-      const route = '/api/publish?title=' + encodeURIComponent(title) +
+      const route = '/api/publish?clubId=' + encodeURIComponent(clubId) +
+        '&title=' + encodeURIComponent(title) +
         '&location=' + encodeURIComponent(location) +
         '&summary=' + encodeURIComponent(summary) +
         '&capacity=' + encodeURIComponent(capacity.toString());
@@ -387,6 +421,59 @@ class CampusStoreImpl {
       return { ok: false, code: parsed.code, message: parsed.message, roster: [] };
     } catch (error) {
       return { ok: false, code: 'network_error', message: '连接服务失败，请确认服务已启动', roster: [] };
+    }
+  }
+
+  async removeSignup(signupId: string): Promise<OpResult> {
+    try {
+      const route = '/api/roster/remove?signupId=' + encodeURIComponent(signupId);
+      const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      this.applySnapshot(parsed);
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
+    }
+  }
+
+  async listAdminUsers(query: string): Promise<AdminUsersResult> {
+    try {
+      const route = '/api/admin/users?query=' + encodeURIComponent(query);
+      const reply = await this.requestRaw(route, http.RequestMethod.GET, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      if (parsed.ok && parsed.users !== undefined) {
+        return { ok: true, code: parsed.code, message: parsed.message, users: parsed.users };
+      }
+      return { ok: false, code: parsed.code, message: parsed.message, users: [] };
+    } catch (error) {
+      return { ok: false, code: 'network_error', message: '连接服务失败，请确认服务已启动', users: [] };
+    }
+  }
+
+  async setUserRole(userId: string, role: string): Promise<OpResult> {
+    try {
+      const route = '/api/admin/users/role?userId=' + encodeURIComponent(userId) +
+        '&role=' + encodeURIComponent(role);
+      const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      this.applySnapshot(parsed);
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
+    }
+  }
+
+  async assignClubAdmin(clubId: string, userId: string, add: boolean): Promise<OpResult> {
+    try {
+      const route = '/api/admin/clubs/admins?action=' + (add ? 'add' : 'remove') +
+        '&clubId=' + encodeURIComponent(clubId) +
+        '&userId=' + encodeURIComponent(userId);
+      const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      this.applySnapshot(parsed);
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
     }
   }
 }

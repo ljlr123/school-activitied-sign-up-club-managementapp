@@ -1,5 +1,5 @@
 import { campusStore } from '../store/CampusStore';
-import { Activity, ActivityPhase, RosterEntry, Signup, activityPhase } from '../domain/CampusModels';
+import { Activity, ActivityPhase, Club, OpResult, RosterEntry, Signup, User, activityPhase } from '../domain/CampusModels';
 
 const COL_BG: string = '#F4F6FB';
 const COL_CARD: string = '#FFFFFF';
@@ -104,6 +104,7 @@ struct Index {
   @State currentClubName: string = '';
   @State currentClubIntro: string = '';
   @State currentClubAccent: string = COL_PRIMARY;
+  @State managedClubs: Club[] = [];
   @State activities: Activity[] = [];
   @State mySignups: Signup[] = [];
   @State leaderActivities: Activity[] = [];
@@ -118,6 +119,7 @@ struct Index {
   @State formLocation: string = '';
   @State formCapacity: string = '20';
   @State formSummary: string = '';
+  @State formClubId: string = '';
   @State loginStudentId: string = '';
   @State loginPassword: string = '';
   @State registerStudentId: string = '';
@@ -126,6 +128,13 @@ struct Index {
   @State registerPassword: string = '';
   @State registerPasswordConfirm: string = '';
   @State authBusy: boolean = false;
+  @State adminUsers: User[] = [];
+  @State adminQuery: string = '';
+  @State adminSelectedUserId: string = '';
+  @State adminBusy: boolean = false;
+  @State adminRevision: number = 0;
+  @State rosterBusy: boolean = false;
+  @State pendingRemovalSignupId: string = '';
   private timerId: number = -1;
 
   aboutToAppear(): void {
@@ -134,8 +143,6 @@ struct Index {
     this.refreshAll();
     if (this.currentUserId.length === 0) {
       this.page = 'login';
-    } else if (this.currentRole === 'admin') {
-      this.page = 'admin';
     } else {
       this.page = 'home';
     }
@@ -162,11 +169,9 @@ struct Index {
       if (this.page === 'login') {
         this.LoginView()
       } else if (this.page === 'home') {
-        if (this.currentRole === 'leader') {
-          this.LeaderHomeView()
-        } else {
-          this.StudentHomeView()
-        }
+        this.StudentHomeView()
+      } else if (this.page === 'manage') {
+        this.LeaderHomeView()
       } else if (this.page === 'detail') {
         this.DetailView()
       } else if (this.page === 'mine') {
@@ -198,6 +203,9 @@ struct Index {
       this.currentClubName = '';
       this.currentClubIntro = '';
       this.currentClubAccent = COL_PRIMARY;
+      this.managedClubs = [];
+      this.adminUsers = [];
+      this.adminSelectedUserId = '';
       return;
     }
     this.currentUserId = user.id;
@@ -205,14 +213,13 @@ struct Index {
     this.currentRole = user.role;
     this.currentStudentId = user.studentId;
     this.currentCollege = user.college;
-    this.currentClubId = user.clubId;
-    if (user.role === 'leader') {
-      const club = campusStore.getClub(user.clubId);
-      if (club !== null) {
-        this.currentClubName = club.name;
-        this.currentClubIntro = club.intro;
-        this.currentClubAccent = club.accent;
-      }
+    this.currentClubId = '';
+    const managed = campusStore.getManagedClubs();
+    this.managedClubs = managed;
+    if (managed.length > 0) {
+      this.currentClubName = managed[0].name;
+      this.currentClubIntro = managed[0].intro;
+      this.currentClubAccent = managed[0].accent;
     } else {
       this.currentClubName = '';
       this.currentClubIntro = '';
@@ -224,6 +231,7 @@ struct Index {
     this.activities = campusStore.getActivities();
     this.mySignups = campusStore.getMySignups();
     this.leaderActivities = campusStore.getLeaderActivities();
+    this.managedClubs = campusStore.getManagedClubs();
     this.revision++;
   }
 
@@ -237,7 +245,7 @@ struct Index {
     this.nowMs = Date.now();
     this.syncUser();
     this.refreshAll();
-    this.page = this.currentRole === 'admin' ? 'admin' : 'home';
+    this.page = 'home';
   }
 
   async submitLogin(): Promise<void> {
@@ -306,6 +314,8 @@ struct Index {
     this.banner = '';
     this.selectedActivityId = '';
     this.roster = [];
+    this.adminUsers = [];
+    this.adminSelectedUserId = '';
     this.syncUser();
     this.refreshAll();
     this.page = 'login';
@@ -319,6 +329,8 @@ struct Index {
     this.loginPassword = '';
     this.selectedActivityId = '';
     this.roster = [];
+    this.adminUsers = [];
+    this.adminSelectedUserId = '';
     this.syncUser();
     this.refreshAll();
     this.page = 'login';
@@ -330,6 +342,41 @@ struct Index {
     this.syncUser();
     this.refreshAll();
     this.page = 'home';
+  }
+
+  canUseClubAdmin(): boolean {
+    return this.currentRole === 'club_admin' || this.currentRole === 'system_admin';
+  }
+
+  isSystemAdmin(): boolean {
+    return this.currentRole === 'system_admin';
+  }
+
+  goManageHome(): void {
+    if (!this.canUseClubAdmin()) {
+      this.showFeedback('只有社团管理员或系统管理员可以进入社团管理', true);
+      return;
+    }
+    this.banner = '';
+    this.nowMs = Date.now();
+    this.syncUser();
+    this.refreshAll();
+    this.page = 'manage';
+  }
+
+  openAdminConsole(): void {
+    if (!this.isSystemAdmin()) {
+      this.showFeedback('只有系统管理员可以进入系统管理', true);
+      return;
+    }
+    this.banner = '';
+    this.nowMs = Date.now();
+    this.syncUser();
+    this.refreshAll();
+    this.adminQuery = '';
+    this.adminSelectedUserId = '';
+    this.page = 'admin';
+    this.loadAdminUsers();
   }
 
   openDetail(activityId: string): void {
@@ -348,6 +395,7 @@ struct Index {
 
   async openRoster(activityId: string): Promise<void> {
     this.banner = '';
+    this.pendingRemovalSignupId = '';
     const result = await campusStore.fetchRoster(activityId);
     if (!result.ok) {
       if (result.code === 'session_invalid') {
@@ -363,12 +411,45 @@ struct Index {
     this.page = 'roster';
   }
 
+  async expelSignup(entry: RosterEntry): Promise<void> {
+    if (this.rosterBusy) {
+      return;
+    }
+    this.rosterBusy = true;
+    const result = await campusStore.removeSignup(entry.signupId);
+    this.rosterBusy = false;
+    this.pendingRemovalSignupId = '';
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.nowMs = Date.now();
+    this.refreshAll();
+    await this.openRoster(this.selectedActivityId);
+    this.showFeedback(result.message, false);
+  }
+
+  requestRemove(entry: RosterEntry): void {
+    if (this.pendingRemovalSignupId === entry.signupId) {
+      this.expelSignup(entry);
+      return;
+    }
+    this.pendingRemovalSignupId = entry.signupId;
+    this.showFeedback('再次点击“确认清退”，即可清退 ' + entry.name + ' 的报名。', false);
+  }
+
   openPublish(): void {
     this.banner = '';
     this.formTitle = '';
     this.formLocation = '';
     this.formCapacity = '20';
     this.formSummary = '';
+    const clubs = campusStore.getManagedClubs();
+    this.formClubId = clubs.length > 0 ? clubs[0].id : '';
     this.page = 'publish';
   }
 
@@ -395,8 +476,13 @@ struct Index {
   }
 
   async submitPublish(): Promise<void> {
+    if (this.formClubId.length === 0) {
+      this.showFeedback('请选择要发布活动的社团', true);
+      return;
+    }
     const capacity: number = Number(this.formCapacity.trim());
-    const result = await campusStore.publishActivity(this.formTitle, this.formLocation, this.formSummary, capacity);
+    const result = await campusStore.publishActivity(this.formClubId, this.formTitle, this.formLocation,
+      this.formSummary, capacity);
     if (result.code === 'session_invalid') {
       this.handleSessionInvalid();
       return;
@@ -412,7 +498,7 @@ struct Index {
     this.formSummary = '';
     this.syncUser();
     this.refreshAll();
-    this.page = 'home';
+    this.page = 'manage';
     this.showFeedback(result.message, false);
   }
 
@@ -432,6 +518,127 @@ struct Index {
     this.refreshAll();
     this.page = 'login';
     this.showFeedback(result.message + '，可以重新体验了。', false);
+  }
+
+  roleLabel(role: string): string {
+    if (role === 'system_admin') {
+      return '系统管理员';
+    }
+    if (role === 'club_admin') {
+      return '社团管理员';
+    }
+    return '学生';
+  }
+
+  roleOptions(): string[] {
+    return ['student', 'club_admin', 'system_admin'];
+  }
+
+  async loadAdminUsers(): Promise<void> {
+    if (this.adminBusy) {
+      return;
+    }
+    this.adminBusy = true;
+    const result = await campusStore.listAdminUsers(this.adminQuery.trim());
+    this.adminBusy = false;
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.adminUsers = result.users;
+    this.adminRevision++;
+  }
+
+  selectAdminUser(userId: string): void {
+    this.adminSelectedUserId = this.adminSelectedUserId === userId ? '' : userId;
+  }
+
+  adminSelectedUser(): User | null {
+    for (let i = 0; i < this.adminUsers.length; i++) {
+      if (this.adminUsers[i].id === this.adminSelectedUserId) {
+        return this.adminUsers[i];
+      }
+    }
+    return null;
+  }
+
+  adminClubSummary(user: User): string {
+    if (user.role === 'system_admin') {
+      return '自动管理全部社团';
+    }
+    let summary: string = '';
+    for (let i = 0; i < user.managedClubIds.length; i++) {
+      if (summary.length > 0) {
+        summary += ' · ';
+      }
+      summary += this.clubName(user.managedClubIds[i]);
+    }
+    return summary.length > 0 ? summary : '暂未分配社团';
+  }
+
+  adminSelectedRole(): string {
+    const user = this.adminSelectedUser();
+    return user === null ? '' : user.role;
+  }
+
+  adminSelectedClubManaged(clubId: string): boolean {
+    const user = this.adminSelectedUser();
+    return user !== null && this.adminClubIsManaged(user, clubId);
+  }
+
+  adminClubIsManaged(user: User, clubId: string): boolean {
+    for (let i = 0; i < user.managedClubIds.length; i++) {
+      if (user.managedClubIds[i] === clubId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async finishAdminAction(result: OpResult): Promise<void> {
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.nowMs = Date.now();
+    this.syncUser();
+    this.refreshAll();
+    this.showFeedback(result.message, false);
+    if (this.currentRole !== 'system_admin') {
+      this.page = 'home';
+      return;
+    }
+    await this.loadAdminUsers();
+  }
+
+  async adminSetRole(role: string): Promise<void> {
+    if (this.adminBusy || this.adminSelectedUserId.length === 0) {
+      return;
+    }
+    this.adminBusy = true;
+    const result = await campusStore.setUserRole(this.adminSelectedUserId, role);
+    this.adminBusy = false;
+    await this.finishAdminAction(result);
+  }
+
+  async adminToggleClub(clubId: string): Promise<void> {
+    const user = this.adminSelectedUser();
+    if (this.adminBusy || user === null) {
+      return;
+    }
+    const adding = !this.adminClubIsManaged(user, clubId);
+    this.adminBusy = true;
+    const result = await campusStore.assignClubAdmin(clubId, user.id, adding);
+    this.adminBusy = false;
+    await this.finishAdminAction(result);
   }
 
   phaseOf(item: Activity): ActivityPhase {
@@ -460,6 +667,10 @@ struct Index {
     return this.revision >= 0 ? campusStore.hasSignedCurrentUser(activityId) : false;
   }
 
+  removedByMe(activityId: string): boolean {
+    return this.revision >= 0 ? campusStore.wasRemovedByAdmin(activityId) : false;
+  }
+
   seatLabel(item: Activity): string {
     const left: number = this.remainingOf(item.id);
     if (left <= 0) {
@@ -479,6 +690,46 @@ struct Index {
       }
     }
     return count;
+  }
+
+  signupStateLabel(state: string): string {
+    if (state === 'active') {
+      return '已报名';
+    }
+    if (state === 'removed') {
+      return '已清退';
+    }
+    return '已取消';
+  }
+
+  signupStateNote(state: string): string {
+    if (state === 'active') {
+      return '报名成功，等待活动开始';
+    }
+    if (state === 'removed') {
+      return '已被管理员清退，名额已释放';
+    }
+    return '已取消报名，名额已返还';
+  }
+
+  signupStateColor(state: string): string {
+    if (state === 'active') {
+      return COL_GREEN;
+    }
+    if (state === 'removed') {
+      return '#B42318';
+    }
+    return COL_MUTED;
+  }
+
+  signupStateBackground(state: string): string {
+    if (state === 'active') {
+      return COL_GREEN_SOFT;
+    }
+    if (state === 'removed') {
+      return '#FFE9E6';
+    }
+    return '#EEF2F8';
   }
 
   leaderSignupTotal(): number {
@@ -544,6 +795,10 @@ struct Index {
     return this.revision >= 0 ? campusStore.hasSignedCurrentUser(this.selectedActivityId) : false;
   }
 
+  detailRemoved(): boolean {
+    return this.revision >= 0 ? campusStore.wasRemovedByAdmin(this.selectedActivityId) : false;
+  }
+
   detailWhenText(): string {
     const activity = this.detailActivity();
     return activity === null ? '' : formatDateRange(activity.startAt, activity.endAt);
@@ -564,6 +819,9 @@ struct Index {
     }
     if (this.detailSigned()) {
       return this.nowMs <= activity.signEndAt ? '取消报名' : '已报名 · 报名已截止';
+    }
+    if (this.detailRemoved()) {
+      return '已被管理员清退';
     }
     const phase: ActivityPhase = activityPhase(activity, this.nowMs);
     if (phase === 'signing') {
@@ -591,6 +849,9 @@ struct Index {
     }
     if (this.detailSigned()) {
       return this.nowMs <= activity.signEndAt;
+    }
+    if (this.detailRemoved()) {
+      return false;
     }
     return activityPhase(activity, this.nowMs) === 'signing' && this.detailRemaining() > 0;
   }
@@ -676,6 +937,50 @@ struct Index {
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 12, bottom: 2 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder RoleNavBar() {
+    Row() {
+      if (this.page !== 'home') {
+        Text('学生活动')
+          .fontSize(12)
+          .fontColor(COL_PRIMARY)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .backgroundColor(COL_SOFT)
+          .borderRadius(11)
+          .margin({ right: 8 })
+          .onClick(() => {
+            this.goHome();
+          })
+      }
+      if (this.canUseClubAdmin() && this.page !== 'manage') {
+        Text('社团管理')
+          .fontSize(12)
+          .fontColor(COL_PRIMARY)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .backgroundColor(COL_SOFT)
+          .borderRadius(11)
+          .margin({ right: 8 })
+          .onClick(() => {
+            this.goManageHome();
+          })
+      }
+      if (this.isSystemAdmin() && this.page !== 'admin') {
+        Text('系统管理')
+          .fontSize(12)
+          .fontColor(COL_PRIMARY)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .backgroundColor(COL_SOFT)
+          .borderRadius(11)
+          .margin({ right: 8 })
+          .onClick(() => {
+            this.openAdminConsole();
+          })
+      }
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 8, bottom: 2 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -1025,18 +1330,100 @@ struct Index {
   @Builder AdminHomeView() {
     Column() {
       this.TopBrandRow()
+      if (this.currentRole !== 'student' || this.page !== 'home') {
+        this.RoleNavBar()
+      }
       Scroll() {
         Column() {
-          Text('管理员控制台')
+          Text('系统管理')
             .fontSize(30)
             .fontWeight(FontWeight.Bold)
             .fontColor(COL_TEXT)
             .width('100%')
-          Text(this.currentName + ' · ' + this.currentCollege)
+          Text('账号角色与社团管理员 · ' + this.currentName)
             .fontSize(13)
             .fontColor(COL_MUTED)
             .width('100%')
             .margin({ top: 12 })
+
+          Column() {
+            Text('账号角色管理')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COL_TEXT)
+              .width('100%')
+            Text('按学号或姓名查找账号，再设置最高角色或委派社团。')
+              .fontSize(12)
+              .lineHeight(19)
+              .fontColor(COL_MUTED)
+              .width('100%')
+              .margin({ top: 8 })
+            Row() {
+              TextInput({ placeholder: '学号或姓名', text: this.adminQuery })
+                .layoutWeight(1)
+                .height(46)
+                .fontSize(14)
+                .fontColor(COL_TEXT)
+                .backgroundColor(COL_CARD)
+                .borderRadius(13)
+                .border({ width: 1, color: COL_LINE })
+                .padding({ left: 12, right: 12 })
+                .onChange((value: string) => {
+                  this.adminQuery = value;
+                })
+              Button('搜索')
+                .height(46)
+                .width(72)
+                .margin({ left: 8 })
+                .backgroundColor(COL_PRIMARY)
+                .fontColor('#FFFFFF')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .enabled(!this.adminBusy)
+                .onClick(() => {
+                  this.loadAdminUsers();
+                })
+            }
+            .width('100%')
+            .margin({ top: 14 })
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding(18)
+          .backgroundColor(COL_CARD)
+          .borderRadius(20)
+          .border({ width: 1, color: COL_LINE })
+          .margin({ top: 22 })
+
+          if (this.adminSelectedUserId.length > 0) {
+            this.AdminEditCard()
+          }
+
+          Row() {
+            Text('账号列表')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COL_TEXT)
+            Blank()
+            Text(this.adminBusy ? '加载中…' : ('共 ' + this.adminUsers.length.toString() + ' 个账号'))
+              .fontSize(12)
+              .fontColor(COL_MUTED)
+          }
+          .width('100%')
+          .margin({ top: 24, bottom: 4 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.adminUsers.length === 0) {
+            Text(this.adminBusy ? '正在加载账号…' : '没有找到匹配的账号。')
+              .fontSize(13)
+              .fontColor(COL_MUTED)
+              .width('100%')
+              .padding({ top: 16, bottom: 16 })
+          } else {
+            ForEach(this.adminUsers, (user: User) => {
+              this.AdminUserCard(user)
+            }, (user: User) => user.id + '_' + this.adminRevision.toString())
+          }
 
           Column() {
             Text('演示数据管理')
@@ -1044,7 +1431,7 @@ struct Index {
               .fontWeight(FontWeight.Bold)
               .fontColor(COL_TEXT)
               .width('100%')
-            Text('重置会清空学生注册、活动、报名以及登录会话，然后恢复为 3 个种子活动和初始演示账号。')
+            Text('重置会清空学生注册、活动、报名、角色委派以及登录会话，然后恢复为 3 个种子活动、初始演示账号和种子社团管理员。')
               .fontSize(14)
               .lineHeight(22)
               .fontColor(COL_BODY)
@@ -1069,7 +1456,7 @@ struct Index {
           .border({ width: 1, color: COL_LINE })
           .margin({ top: 24 })
 
-          Text('管理员只负责演示数据管理，不参与学生报名或社团发布。')
+          Text('系统管理员自动拥有社团管理员和学生能力；所有权限仍由服务端按账号当前角色判断。')
             .fontSize(12)
             .fontColor(COL_HINT)
             .width('100%')
@@ -1087,9 +1474,143 @@ struct Index {
     .layoutWeight(1)
   }
 
+  @Builder AdminUserCard(user: User) {
+    Row() {
+      Column() {
+        Text(user.name + ' · ' + user.studentId)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_TEXT)
+        Text(this.roleLabel(user.role))
+          .fontSize(12)
+          .fontColor(COL_PRIMARY)
+          .margin({ top: 5 })
+        Text(this.adminClubSummary(user))
+          .fontSize(11)
+          .fontColor(COL_MUTED)
+          .margin({ top: 3 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Text(this.adminSelectedUserId === user.id ? '收起' : '管理')
+        .fontSize(12)
+        .fontColor(COL_PRIMARY)
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor(COL_SOFT)
+        .borderRadius(10)
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor(this.adminSelectedUserId === user.id ? COL_SOFT : COL_CARD)
+    .borderRadius(16)
+    .border({ width: 1, color: COL_LINE })
+    .margin({ top: 8 })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.selectAdminUser(user.id);
+    })
+  }
+
+  @Builder AdminEditCard() {
+    if (this.adminSelectedUser() !== null) {
+      Column() {
+        Row() {
+          Text('权限设置')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(COL_TEXT)
+          Blank()
+          Text('收起')
+            .fontSize(12)
+            .fontColor(COL_PRIMARY)
+            .onClick(() => {
+              this.selectAdminUser(this.adminSelectedUserId);
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text('最高角色（高等级自动继承低等级权限）')
+          .fontSize(12)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .margin({ top: 12 })
+        Row() {
+          ForEach(this.roleOptions(), (role: string) => {
+            Text(this.roleLabel(role))
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.adminSelectedRole() === role ? '#FFFFFF' : COL_PRIMARY)
+              .textAlign(TextAlign.Center)
+              .padding({ left: 3, right: 3, top: 10, bottom: 10 })
+              .backgroundColor(this.adminSelectedRole() === role ? COL_PRIMARY : COL_SOFT)
+              .borderRadius(12)
+              .layoutWeight(1)
+              .margin({ left: 3, right: 3 })
+              .onClick(() => {
+                this.adminSetRole(role);
+              })
+          }, (role: string) => role + '_' + this.adminSelectedRole() + '_' + this.adminBusy)
+        }
+        .width('100%')
+        .margin({ top: 8 })
+
+        Text('社团管理员委派')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_TEXT)
+          .width('100%')
+          .margin({ top: 18 })
+        if (this.adminSelectedRole() === 'system_admin') {
+          Text('系统管理员自动管理全部社团，无需单独委派。')
+            .fontSize(12)
+            .lineHeight(19)
+            .fontColor(COL_MUTED)
+            .width('100%')
+            .margin({ top: 6 })
+        } else {
+          Text('点击社团可添加或移除委派；给学生分配社团会自动提升为社团管理员，移除最后一个社团会降回学生。')
+            .fontSize(12)
+            .lineHeight(19)
+            .fontColor(COL_MUTED)
+            .width('100%')
+            .margin({ top: 6 })
+          Row() {
+            ForEach(this.managedClubs, (club: Club) => {
+              Text(club.name)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.adminSelectedClubManaged(club.id) ? '#FFFFFF' : COL_PRIMARY)
+                .textAlign(TextAlign.Center)
+                .padding({ left: 4, right: 4, top: 10, bottom: 10 })
+                .backgroundColor(this.adminSelectedClubManaged(club.id) ? COL_PRIMARY : COL_SOFT)
+                .borderRadius(12)
+                .layoutWeight(1)
+                .margin({ left: 3, right: 3 })
+                .onClick(() => {
+                  this.adminToggleClub(club.id);
+                })
+            }, (club: Club) => club.id + '_' + this.adminSelectedClubManaged(club.id) + '_' + this.adminBusy)
+          }
+          .width('100%')
+          .margin({ top: 8 })
+        }
+      }
+      .width('100%')
+      .padding(18)
+      .backgroundColor(COL_CARD)
+      .borderRadius(20)
+      .border({ width: 1, color: COL_LINE })
+      .margin({ top: 16 })
+    }
+  }
+
   @Builder StudentHomeView() {
     Column() {
       this.TopBrandRow()
+      if (this.currentRole !== 'student' || this.page !== 'home') {
+        this.RoleNavBar()
+      }
       Scroll() {
         Column() {
           Text('发现校园里\n值得参加的活动')
@@ -1310,12 +1831,12 @@ struct Index {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(signup.state === 'active' ? '已报名' : '已取消')
+        Text(this.signupStateLabel(signup.state))
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
-          .fontColor(signup.state === 'active' ? COL_GREEN : COL_MUTED)
+          .fontColor(this.signupStateColor(signup.state))
           .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .backgroundColor(signup.state === 'active' ? COL_GREEN_SOFT : '#EEF2F8')
+          .backgroundColor(this.signupStateBackground(signup.state))
           .borderRadius(8)
           .margin({ left: 8 })
       }
@@ -1334,9 +1855,9 @@ struct Index {
         .margin({ top: 4 })
 
       Row() {
-        Text(signup.state === 'active' ? '报名成功，等待活动开始' : '已取消报名，名额已返还')
+        Text(this.signupStateNote(signup.state))
           .fontSize(12)
-          .fontColor(signup.state === 'active' ? COL_GREEN : COL_MUTED)
+          .fontColor(this.signupStateColor(signup.state))
         Blank()
         Text('查看详情  →')
           .fontSize(12)
@@ -1395,7 +1916,7 @@ struct Index {
             .alignItems(HorizontalAlign.Start)
             .margin({ left: 12 })
             .layoutWeight(1)
-            Text('学生')
+            Text(this.roleLabel(this.currentRole))
               .fontSize(11)
               .fontColor(COL_PRIMARY)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
@@ -1537,10 +2058,12 @@ struct Index {
               Blank()
 
               Column() {
-                Text(this.detailSigned() ? '你已报名' : '当前状态')
+                Text(this.detailSigned() ? '你已报名' : (this.detailRemoved() ? '管理员处理' : '当前状态'))
                   .fontSize(12)
                   .fontColor(COL_MUTED)
-                Text(this.detailSigned() ? '名额已保留' : (this.detailRemaining() > 0 ? '可以报名' : '暂时无法报名'))
+                Text(this.detailSigned() ? '名额已保留' :
+                  (this.detailRemoved() ? '已被清退，不能再次报名' :
+                    (this.detailRemaining() > 0 ? '可以报名' : '暂时无法报名')))
                   .fontSize(14)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.detailSigned() ? COL_GREEN : COL_TEXT)
@@ -1660,6 +2183,26 @@ struct Index {
             .borderRadius(16)
             .margin({ top: 18 })
           }
+          if (this.detailRemoved()) {
+            Column() {
+              Text('已被管理员清退')
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#9B2C2C')
+                .width('100%')
+              Text('这场活动的报名已被管理员清退，名额已经释放，不能再次报名。')
+                .fontSize(12)
+                .lineHeight(19)
+                .fontColor('#9B2C2C')
+                .width('100%')
+                .margin({ top: 4 })
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor('#FFE9E6')
+            .borderRadius(16)
+            .margin({ top: 18 })
+          }
         }
         .width('100%')
         .padding({ left: 20, right: 20, top: 6, bottom: 24 })
@@ -1698,6 +2241,9 @@ struct Index {
   @Builder LeaderHomeView() {
     Column() {
       this.TopBrandRow()
+      if (this.currentRole !== 'student' || this.page !== 'home') {
+        this.RoleNavBar()
+      }
       Scroll() {
         Column() {
           Text('社团工作台')
@@ -1705,44 +2251,42 @@ struct Index {
             .fontWeight(FontWeight.Bold)
             .fontColor(COL_TEXT)
             .width('100%')
-          Text(greeting(this.nowMs) + '，' + this.currentName + ' · ' + this.currentClubName)
+          Text(greeting(this.nowMs) + '，' + this.currentName + ' · 管理 ' + this.managedClubs.length.toString() + ' 个社团')
             .fontSize(13)
             .fontColor(COL_MUTED)
             .width('100%')
             .margin({ top: 12 })
 
           Column() {
-            Row() {
-              Text('社')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#FFFFFF')
-                .width(48)
-                .height(48)
-                .textAlign(TextAlign.Center)
-                .backgroundColor(this.currentClubAccent)
-                .borderRadius(14)
-              Column() {
-                Text(this.currentClubName)
-                  .fontSize(18)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(COL_TEXT)
-                Text('社团负责人')
-                  .fontSize(12)
-                  .fontColor(COL_MUTED)
-                  .margin({ top: 3 })
-              }
-              .alignItems(HorizontalAlign.Start)
-              .margin({ left: 12 })
-              .layoutWeight(1)
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
+            Text('我的管理范围')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COL_TEXT)
+              .width('100%')
 
-            Text(this.currentClubIntro)
-              .fontSize(13)
-              .lineHeight(21)
-              .fontColor(COL_BODY)
+            ForEach(this.managedClubs, (club: Club) => {
+              Row() {
+                Text(club.name)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(COL_TEXT)
+                Blank()
+                Text('可管理')
+                  .fontSize(11)
+                  .fontColor(COL_GREEN)
+                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                  .backgroundColor(COL_GREEN_SOFT)
+                  .borderRadius(8)
+              }
+              .width('100%')
+              .margin({ top: 12 })
+              .alignItems(VerticalAlign.Center)
+            }, (club: Club) => club.id + '_' + this.revision.toString())
+
+            Text('社团管理员只能管理被委派的社团；系统管理员自动管理全部社团。')
+              .fontSize(12)
+              .lineHeight(19)
+              .fontColor(COL_MUTED)
               .width('100%')
               .margin({ top: 14 })
 
@@ -1752,7 +2296,7 @@ struct Index {
                   .fontSize(22)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(COL_TEXT)
-                Text('我的活动')
+                Text('管理范围内活动')
                   .fontSize(11)
                   .fontColor(COL_MUTED)
                   .margin({ top: 2 })
@@ -1764,7 +2308,7 @@ struct Index {
                   .fontSize(22)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(COL_TEXT)
-                Text('累计报名人次')
+                Text('当前有效报名人次')
                   .fontSize(11)
                   .fontColor(COL_MUTED)
                   .margin({ top: 2 })
@@ -1795,7 +2339,7 @@ struct Index {
             })
 
           Row() {
-            Text('我发布的活动')
+            Text('我管理的活动')
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
               .fontColor(COL_TEXT)
@@ -1814,7 +2358,7 @@ struct Index {
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(COL_TEXT)
-              Text('点击上方按钮，发布本社团的第一场活动。')
+              Text('点击上方按钮，为所属社团发布第一场活动。')
                 .fontSize(12)
                 .fontColor(COL_MUTED)
                 .margin({ top: 6 })
@@ -1873,7 +2417,7 @@ struct Index {
       })
         .width('100%')
         .height(8)
-        .color(this.currentClubAccent)
+        .color(this.clubAccent(item.clubId))
         .backgroundColor('#E9EEF7')
         .margin({ top: 14 })
 
@@ -1928,9 +2472,23 @@ struct Index {
       .margin({ left: 12 })
       .layoutWeight(1)
 
-      Text(formatDateTime(entry.createdAt))
-        .fontSize(11)
-        .fontColor(COL_HINT)
+      Column() {
+        Text(formatDateTime(entry.createdAt))
+          .fontSize(11)
+          .fontColor(COL_HINT)
+        Text(this.pendingRemovalSignupId === entry.signupId ? '确认清退' : '清退')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pendingRemovalSignupId === entry.signupId ? '#B42318' : COL_MUTED)
+          .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+          .backgroundColor(this.pendingRemovalSignupId === entry.signupId ? '#FFE9E6' : '#EEF2F8')
+          .borderRadius(9)
+          .margin({ top: 6 })
+          .onClick(() => {
+            this.requestRemove(entry);
+          })
+      }
+      .alignItems(HorizontalAlign.End)
     }
     .width('100%')
     .padding({ top: 12, bottom: 12 })
@@ -1947,14 +2505,14 @@ struct Index {
           .height(36)
           .textAlign(TextAlign.Center)
           .onClick(() => {
-            this.goHome();
+            this.goManageHome();
           })
         Text('报名名单')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor(COL_TEXT)
         Blank()
-        Text('仅负责人可见')
+        Text('仅本社团管理员可见')
           .fontSize(11)
           .fontColor(COL_MUTED)
       }
@@ -1985,7 +2543,7 @@ struct Index {
           .margin({ top: 14 })
           .alignItems(VerticalAlign.Center)
 
-          Text('名单按报名时间排序，只显示当前有效报名。')
+          Text('名单按报名时间排序，只显示当前有效报名。活动开始前可清退；被清退者不能再次报名同一活动。')
             .fontSize(12)
             .fontColor(COL_MUTED)
             .width('100%')
@@ -2011,7 +2569,8 @@ struct Index {
             Column() {
               ForEach(this.roster, (entry: RosterEntry) => {
                 this.RosterRow(entry)
-              }, (entry: RosterEntry) => entry.signupId + '_' + this.revision.toString())
+              }, (entry: RosterEntry) => entry.signupId + '_' + this.revision.toString() + '_' +
+                this.pendingRemovalSignupId)
             }
             .width('100%')
             .padding({ left: 16, right: 16, top: 4, bottom: 4 })
@@ -2042,7 +2601,7 @@ struct Index {
           .height(36)
           .textAlign(TextAlign.Center)
           .onClick(() => {
-            this.goHome();
+            this.goManageHome();
           })
         Text('发布活动')
           .fontSize(16)
@@ -2067,6 +2626,32 @@ struct Index {
             .fontColor(COL_MUTED)
             .width('100%')
             .margin({ top: 10 })
+
+          Text('所属社团')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 22 })
+          Row() {
+            ForEach(this.managedClubs, (club: Club) => {
+              Text(club.name)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.formClubId === club.id ? '#FFFFFF' : COL_PRIMARY)
+                .textAlign(TextAlign.Center)
+                .padding({ left: 6, right: 6, top: 11, bottom: 11 })
+                .backgroundColor(this.formClubId === club.id ? COL_PRIMARY : COL_SOFT)
+                .borderRadius(12)
+                .layoutWeight(1)
+                .margin({ left: 3, right: 3 })
+                .onClick(() => {
+                  this.formClubId = club.id;
+                })
+            }, (club: Club) => club.id + '_' + this.formClubId)
+          }
+          .width('100%')
+          .margin({ top: 8 })
 
           Text('活动名称')
             .fontSize(14)
@@ -2154,7 +2739,7 @@ struct Index {
               .fontWeight(FontWeight.Bold)
               .fontColor(COL_TEXT)
               .width('100%')
-            Text('活动会立即出现在学生的活动广场，打开报名。发布人自动是当前社团，其他负责人不会看到这个活动。')
+            Text('活动会立即出现在学生的活动广场，打开报名。活动归属所选社团；社团管理员只能选择自己管理的社团，系统管理员可选择任意社团。')
               .fontSize(12)
               .lineHeight(19)
               .fontColor(COL_MUTED)

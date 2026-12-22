@@ -164,7 +164,7 @@ test('protected routes reject missing, malformed and old-style unauthenticated c
     ['GET', '/api/snapshot'],
     ['POST', '/api/signup?activityId=act_3'],
     ['POST', '/api/cancel?activityId=act_3'],
-    ['POST', '/api/publish?title=x&location=y&capacity=5'],
+    ['POST', '/api/publish?clubId=club_cs&title=x&location=y&capacity=5'],
     ['GET', '/api/roster?activityId=act_3'],
     ['POST', '/api/auth/logout'],
     ['POST', '/api/reset']
@@ -223,21 +223,23 @@ test('login is generic on bad credentials, rejects role spoofing, and locks afte
   const studentSnapshot = await raw('/api/snapshot', { token: wang.token });
   const program = studentSnapshot.data.snapshot.activities.find((item) => item.title === '程序设计大赛');
   const spoofPublish = await raw('/api/publish?' + params({
-    userId: 'u_li', title: 'spoof', location: 'x', capacity: '5'
+    clubId: 'club_cs', userId: 'u_li', title: 'spoof', location: 'x', capacity: '5'
   }), { method: 'POST', token: wang.token });
   assert.equal(spoofPublish.status, 403);
   assert.equal(spoofPublish.data.code, 'role_denied');
 
   const li = await login('u_li');
-  const spoofSignup = await raw('/api/signup?' + params({ userId: 'u_wang', activityId: program.id }),
+  const inheritedSignup = await raw('/api/signup?' + params({ userId: 'u_wang', activityId: program.id }),
     { method: 'POST', token: li.token });
-  assert.equal(spoofSignup.status, 403);
-  assert.equal(spoofSignup.data.code, 'role_denied');
+  assert.equal(inheritedSignup.status, 200);
+  assert.equal(inheritedSignup.data.snapshot.user.id, 'u_li');
+  assert.equal(inheritedSignup.data.snapshot.mySignups[0].activityId, program.id);
 
   const admin = await login('u_admin');
   const adminRoster = await raw('/api/roster?' + params({ activityId: program.id }), { token: admin.token });
-  assert.equal(adminRoster.status, 403);
-  assert.equal(adminRoster.data.code, 'role_denied');
+  assert.equal(adminRoster.status, 200);
+  assert.equal(adminRoster.data.ok, true);
+  assert.ok(adminRoster.data.roster.some((entry) => entry.userId === 'u_li'));
 });
 
 test('self-registration creates a student, returns a session, and rejects duplicates and invalid input', async () => {
@@ -252,7 +254,8 @@ test('self-registration creates a student, returns a session, and rejects duplic
   assert.equal(registered.data.snapshot.user.name, '新同学');
   assert.equal(registered.data.snapshot.user.role, 'student');
   assert.equal(registered.data.snapshot.user.studentId, '20269999');
-  assert.equal(registered.data.snapshot.user.clubId, '');
+  assert.deepEqual(registered.data.snapshot.user.roles, ['student']);
+  assert.equal(registered.data.snapshot.user.managedClubIds.length, 0);
   assert.equal(JSON.stringify(registered.data).includes('NewStudent#1'), false);
 
   const duplicate = await raw('/api/auth/register', { method: 'POST', form });
@@ -279,7 +282,7 @@ test('self-registration creates a student, returns a session, and rejects duplic
   assert.notEqual(ownSnapshot.data.snapshot.user.id, 'u_li');
 
   const spoofPublish = await raw('/api/publish?' + params({
-    userId: 'u_li', title: 'x', location: 'y', capacity: '5'
+    clubId: 'club_cs', userId: 'u_li', title: 'x', location: 'y', capacity: '5'
   }), { method: 'POST', token: registered.data.token });
   assert.equal(spoofPublish.status, 403);
   assert.equal(spoofPublish.data.code, 'role_denied');
@@ -326,24 +329,85 @@ test('reset is admin-only and invalidates existing sessions', async () => {
   assert.equal(fresh.snapshot.activities.length, 3);
 });
 
-test('a legacy v1 database keeps its business data when auth tables are added', async () => {
-  const before = await login('u_wang');
-  const program = before.snapshot.activities.find((item) => item.title === '程序设计大赛');
-  const signed = await raw('/api/signup?' + params({ activityId: program.id }), { method: 'POST', token: before.token });
-  assert.equal(signed.data.ok, true);
+test('a legacy v2 database migrates its role hierarchy, club leaders and signups to v3', async () => {
+  const legacyDbPath = path.join(os.tmpdir(), `campus-legacy-v2-${process.pid}-${Date.now()}.db`);
+  const legacyPort = 18485;
+  const now = Date.now();
+  const legacy = new DatabaseSync(legacyDbPath);
+  legacy.exec("CREATE TABLE users (user_id TEXT PRIMARY KEY, name TEXT NOT NULL, student_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('student','leader','admin')), college TEXT NOT NULL, club_id TEXT NOT NULL DEFAULT '')");
+  legacy.exec("CREATE TABLE clubs (club_id TEXT PRIMARY KEY, name TEXT NOT NULL, intro TEXT NOT NULL, leader_id TEXT NOT NULL, accent TEXT NOT NULL)");
+  legacy.exec("CREATE TABLE activities (activity_id INTEGER PRIMARY KEY AUTOINCREMENT, club_id TEXT NOT NULL REFERENCES clubs(club_id), title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', location TEXT NOT NULL, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, sign_start_at INTEGER NOT NULL, sign_end_at INTEGER NOT NULL, capacity INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 500), state TEXT NOT NULL CHECK (state IN ('draft','open','offline')), tag TEXT NOT NULL, created_at INTEGER NOT NULL)");
+  legacy.exec("CREATE TABLE signups (signup_id INTEGER PRIMARY KEY AUTOINCREMENT, activity_id INTEGER NOT NULL REFERENCES activities(activity_id), user_id TEXT NOT NULL REFERENCES users(user_id), state TEXT NOT NULL CHECK (state IN ('active','cancelled')), created_at INTEGER NOT NULL, cancelled_at INTEGER NOT NULL DEFAULT 0, checked_in INTEGER NOT NULL DEFAULT 0 CHECK (checked_in IN (0,1)))");
+  legacy.exec("INSERT INTO users(user_id,name,student_id,role,college,club_id) VALUES('u_wang','王同学','20241001','student','计算机学院',''),('u_li','李同学','20241002','leader','计算机学院','club_cs')");
+  legacy.exec("INSERT INTO clubs(club_id,name,intro,leader_id,accent) VALUES('club_cs','星火计算机协会','旧社团','u_li','#2F6BFF')");
+  legacy.prepare('INSERT INTO activities(club_id,title,summary,location,start_at,end_at,sign_start_at,sign_end_at,capacity,state,tag,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run('club_cs', '旧活动', '旧简介', '旧地点', now + 86400000, now + 90000000, now - 1000, now + 80000000, 10, 'open', 'legacy', now);
+  legacy.exec("INSERT INTO signups(activity_id,user_id,state,created_at) VALUES(1,'u_wang','active'," + now + ")");
+  legacy.exec('PRAGMA user_version = 2');
+  legacy.close();
 
-  await stopServer();
-  dbHandle.exec('DROP TABLE auth_sessions');
-  dbHandle.exec('DROP TABLE auth_credentials');
-  dbHandle.exec('DROP TABLE auth_events');
-  dbHandle.exec('DROP INDEX uq_users_student_id');
-  dbHandle.exec('PRAGMA user_version = 0');
-  await startServer();
-  await waitReady();
+  const child = spawn(exe, [], {
+    cwd: root,
+    env: {
+      ...process.env,
+      CAMPUS_PORT: String(legacyPort),
+      CAMPUS_DB: legacyDbPath,
+      CAMPUS_SEED_PASSWORD: initialPassword,
+      PATH: 'C:\\Program Files (x86)\\Cangjie\\runtime\\lib\\windows_x86_64_cjnative;' + (process.env.PATH ?? '')
+    },
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  try {
+    let ready = false;
+    for (let i = 0; i < 150; i++) {
+      try {
+        const health = await fetch(`http://127.0.0.1:${legacyPort}/api/health`);
+        if (health.ok) { ready = true; break; }
+      } catch (error) {
+        // Legacy migration and credential seeding are still running.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(ready, true, 'legacy DB server did not start');
 
-  const migrated = await login('u_wang');
-  const after = migrated.snapshot.activities.find((item) => item.title === '程序设计大赛');
-  assert.equal(after.signedByMe, true);
-  assert.equal(after.remainingSeats, 17);
-  assert.equal(dbHandle.prepare('SELECT COUNT(*) AS n FROM auth_credentials').get().n, 5);
+    const loginResponse = await fetch(`http://127.0.0.1:${legacyPort}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ studentId: '20241002', password: initialPassword }).toString()
+    });
+    assert.equal(loginResponse.status, 200);
+    const li = await loginResponse.json();
+    assert.equal(li.snapshot.user.role, 'club_admin');
+    assert.deepEqual(li.snapshot.user.roles, ['student', 'club_admin']);
+    assert.deepEqual(li.snapshot.user.managedClubIds, ['club_cs']);
+
+    const wangResponse = await fetch(`http://127.0.0.1:${legacyPort}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ studentId: '20241001', password: initialPassword }).toString()
+    });
+    const wang = await wangResponse.json();
+    const legacyActivity = wang.snapshot.activities.find((item) => item.title === '旧活动');
+    assert.ok(legacyActivity);
+    assert.equal(legacyActivity.signedByMe, true);
+    assert.equal(legacyActivity.remainingSeats, 9);
+
+    const check = new DatabaseSync(legacyDbPath);
+    try {
+      assert.equal(check.prepare("SELECT role FROM users WHERE user_id = 'u_li'").get().role, 'club_admin');
+      assert.equal(check.prepare("SELECT COUNT(*) AS n FROM club_admins WHERE club_id = 'club_cs' AND user_id = 'u_li'").get().n, 1);
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM auth_credentials').get().n, 2);
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM signups WHERE state = \'active\'').get().n, 1);
+      assert.equal(check.prepare('SELECT COUNT(*) AS n FROM pragma_table_info(\'signups\') WHERE name IN (\'removed_at\',\'removed_by\')').get().n, 2);
+    } finally {
+      check.close();
+    }
+  } finally {
+    child.kill();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    for (const suffix of ['', '-journal', '-wal', '-shm']) {
+      try { fs.rmSync(legacyDbPath + suffix, { force: true }); } catch (error) { /* best effort */ }
+    }
+  }
 });

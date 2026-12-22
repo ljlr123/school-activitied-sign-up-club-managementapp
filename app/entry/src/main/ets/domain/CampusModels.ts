@@ -1,6 +1,6 @@
-export type Role = 'student' | 'leader' | 'admin';
+export type Role = 'student' | 'club_admin' | 'system_admin';
 export type ActivityState = 'draft' | 'open' | 'offline';
-export type SignupState = 'active' | 'cancelled';
+export type SignupState = 'active' | 'cancelled' | 'removed';
 export type ActivityPhase = 'draft' | 'upcoming' | 'signing' | 'signup_closed' | 'ended' | 'offline';
 
 export interface User {
@@ -8,15 +8,16 @@ export interface User {
   name: string;
   studentId: string;
   role: Role;
+  roles: Role[];
   college: string;
-  clubId: string;
+  managedClubIds: string[];
 }
 
 export interface Club {
   id: string;
   name: string;
   intro: string;
-  leaderId: string;
+  adminIds: string[];
   accent: string;
 }
 
@@ -34,6 +35,7 @@ export interface Activity {
   state: ActivityState;
   tag: string;
   createdAt: number;
+  removedByMe: boolean;
 }
 
 export interface Signup {

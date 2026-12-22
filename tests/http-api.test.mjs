@@ -220,18 +220,21 @@ test('HTTP signup, duplicate rejection, cancellation, and re-signup use the same
   assert.equal(snapshot.mySignups[0].state, 'active');
 });
 
-test('non-students and signup before the window are rejected without changing state', async () => {
+test('club admins inherit student signup; signup before the window is rejected', async () => {
   const snapshot = await login('u_wang');
   const program = activityByTitle(snapshot, '程序设计大赛');
   const volunteer = activityByTitle(snapshot, '迎新志愿服务');
 
-  await login('u_li');
-  const denied = await raw('/api/signup?' + params({ activityId: program.id }), { method: 'POST' });
-  assert.equal(denied.status, 403);
-  assert.equal(denied.data.code, 'role_denied');
+  const liSnapshot = await login('u_li');
+  assert.ok(liSnapshot.user.roles.includes('student'));
+  let result = await post('/api/signup?' + params({ activityId: program.id }));
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'signed');
+  result = await post('/api/cancel?' + params({ activityId: program.id }));
+  assert.equal(result.ok, true);
 
   await login('u_wang');
-  let result = await post('/api/signup?' + params({ activityId: volunteer.id }));
+  result = await post('/api/signup?' + params({ activityId: volunteer.id }));
   assert.equal(result.ok, false);
   assert.equal(result.code, 'not_started');
 
@@ -268,7 +271,7 @@ test('SQL time rules reject signup after deadline and after activity start', asy
 
 test('leader publish creates a SQL activity; students can sign up and the leader sees the roster', async () => {
   let leaderSnapshot = await login('u_li');
-  const form = { userId: 'u_li', title: '  校园夜跑  ', location: '东操场', summary: '  ', capacity: '20' };
+  const form = { clubId: 'club_cs', userId: 'u_li', title: '  校园夜跑  ', location: '东操场', summary: '  ', capacity: '20' };
   const publish = await post('/api/publish?' + params(form));
   assert.equal(publish.ok, true);
   assert.equal(publish.code, 'created');
@@ -313,17 +316,17 @@ test('leader publish creates a SQL activity; students can sign up and the leader
 test('publish validates role, text and integer capacity in SQL service', async () => {
   const student = await login('u_wang');
   const program = activityByTitle(student, '程序设计大赛');
-  let result = await post('/api/publish?' + params({ userId: 'u_wang', title: 'x', location: 'y', capacity: '5' }));
+  let result = await post('/api/publish?' + params({ clubId: 'club_cs', userId: 'u_wang', title: 'x', location: 'y', capacity: '5' }));
   assert.equal(result.ok, false);
   assert.equal(result.code, 'role_denied');
 
   await login('u_li');
-  result = await post('/api/publish?' + params({ userId: 'u_li', title: '   ', location: '东操场', capacity: '5' }));
+  result = await post('/api/publish?' + params({ clubId: 'club_cs', userId: 'u_li', title: '   ', location: '东操场', capacity: '5' }));
   assert.equal(result.code, 'title_empty');
-  result = await post('/api/publish?' + params({ userId: 'u_li', title: '活动', location: '   ', capacity: '5' }));
+  result = await post('/api/publish?' + params({ clubId: 'club_cs', userId: 'u_li', title: '活动', location: '   ', capacity: '5' }));
   assert.equal(result.code, 'location_empty');
   for (const capacity of ['0', '501', '1.5', 'abc', '']) {
-    result = await post('/api/publish?' + params({ userId: 'u_li', title: '活动', location: '地点', capacity }));
+    result = await post('/api/publish?' + params({ clubId: 'club_cs', userId: 'u_li', title: '活动', location: '地点', capacity }));
     assert.equal(result.code, 'capacity_invalid', `capacity=${capacity}`);
   }
   const after = await login('u_wang');
@@ -333,7 +336,7 @@ test('publish validates role, text and integer capacity in SQL service', async (
 
 test('a one-seat activity under concurrent HTTP signups succeeds exactly once', async () => {
   await login('u_li');
-  const publish = await post('/api/publish?' + params({ userId: 'u_li', title: 'Only One Seat', location: 'Test', capacity: '1' }));
+  const publish = await post('/api/publish?' + params({ clubId: 'club_cs', userId: 'u_li', title: 'Only One Seat', location: 'Test', capacity: '1' }));
   assert.equal(publish.ok, true);
   const created = publish.snapshot.activities[0];
 
@@ -382,7 +385,7 @@ test('the partial unique index prevents a second active signup for the same user
 
 test('reset clears custom data and restores the seed', async () => {
   await login('u_li');
-  await post('/api/publish?' + params({ userId: 'u_li', title: 'Temporary', location: 'Nowhere', capacity: '3' }));
+  await post('/api/publish?' + params({ clubId: 'club_cs', userId: 'u_li', title: 'Temporary', location: 'Nowhere', capacity: '3' }));
   let snapshot = await login('u_wang');
   assert.equal(snapshot.activities.length, 4);
   await login('u_admin');

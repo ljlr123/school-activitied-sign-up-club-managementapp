@@ -168,10 +168,33 @@ if (fs.existsSync(store)) {
     'CampusStore 没有接入发布、名单和重置接口');
   check(text.includes("from '@kit.AssetStoreKit'") && text.includes('asset.query') && text.includes('asset.add'),
     'CampusStore 没有通过 Asset Store Kit 保存会话令牌');
-  check(text.includes('Bearer ') && text.includes('Authorization') && !text.includes('userId='),
-    'CampusStore 没有使用 Bearer 身份且仍传来 userId');
+  check(text.includes('Bearer ') && text.includes('Authorization'),
+    'CampusStore 没有统一使用 Bearer 身份');
   check(!text.includes('getPreferences') && !text.includes('preferences.'),
     'CampusStore 仍在直接使用本地 preferences');
+  check(text.includes('/api/roster/remove') && text.includes('/api/admin/users') &&
+    text.includes('/api/admin/users/role') && text.includes('/api/admin/clubs/admins'),
+    'CampusStore 没有接入清退与角色管理接口');
+  check(text.includes('managedClubIds') && text.includes('removedByMe') && text.includes('removeSignup'),
+    'CampusStore 没有使用多社团管理范围与清退状态');
+}
+
+const models = path.join(etsDir, 'domain/CampusModels.ts');
+if (fs.existsSync(models)) {
+  const text = readText(models);
+  check(text.includes("'club_admin'") && text.includes("'system_admin'") &&
+    text.includes("'removed'") && text.includes('managedClubIds') && text.includes('removedByMe'),
+    'CampusModels 缺少多角色、管理范围或清退状态定义');
+}
+
+const index = path.join(etsDir, 'pages/Index.ets');
+if (fs.existsSync(index)) {
+  const text = readText(index);
+  check(text.includes('canUseClubAdmin') && text.includes('openAdminConsole') &&
+    text.includes('requestRemove') && text.includes('adminSetRole') && text.includes('adminToggleClub'),
+    'Index.ets 没有接入多角色入口、清退确认或系统管理操作');
+  check(text.includes('formClubId') && text.includes('this.managedClubs'),
+    'Index.ets 没有发布时可选择目标社团');
 }
 
 const serverSource = path.join(root, 'cangjie_server/src/main.cj');
@@ -192,6 +215,14 @@ if (fs.existsSync(serverSource)) {
     '仓颉服务没有统一 Bearer 认证入口');
   check(!text.includes('func login(userId'),
     '仓颉服务仍保留无密码的旧 userId 登录方法');
+  check(text.includes('club_admins') && text.includes('roleRank') && text.includes('canManageClub'),
+    '仓颉服务没有多社团管理员与等级角色授权');
+  check(text.includes('migrateToV3') && text.includes('PRAGMA user_version = 3') &&
+    text.includes("state IN ('active','cancelled','removed')"),
+    '仓颉服务没有 v3 角色/清退状态迁移');
+  check(text.includes('/api/roster/remove') && text.includes('/api/admin/users/role') &&
+    text.includes('/api/admin/clubs/admins') && text.includes('/api/admin/users'),
+    '仓颉服务没有暴露清退与角色管理接口');
 }
 
 if (problems.length === 0) {

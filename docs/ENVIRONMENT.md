@@ -59,11 +59,11 @@ $hdc = 'D:\tools\deveco-clt-26.0.1.450\command-line-tools\sdk\default\openharmon
 
 `.ps1` 脚本均带 UTF-8 BOM。App 使用 `ohos.permission.INTERNET`；DevEco CLI 文档的 FAQ“Stage模型如何配置支持http明文传输”说明**无需额外明文配置**，所以只在新 `module.json5` 添加了 INTERNET 权限。
 
-认证演示种子账号：`20241001`（王同学，学生）、`20241002`（李同学，负责人）、`T0001`（张老师，管理员），初始密码默认 `Campus@2026`。要覆盖初始密码，在首次建库/重置前设置 `$env:CAMPUS_SEED_PASSWORD='你的演示密码'` 再运行服务；已存在的凭据不会被再次覆盖。
+角色演示种子账号：`20241001`（王同学，学生）、`20241002`（李同学，星火计算机协会社团管理员）、`20241003` / `20241004`（周同学 / 赵同学，其他社团管理员）、`T0001`（张老师，系统管理员，自动继承学生和社团管理员能力）。初始密码默认 `Campus@2026`。要覆盖初始密码，在首次建库/重置前设置 `$env:CAMPUS_SEED_PASSWORD='你的演示密码'` 再运行服务；已存在的凭据不会被再次覆盖。
 
 ```powershell
-# 5. 自动化检查（业务回归 + 身份安全）
-node --test tests/http-api.test.mjs tests/auth-security.test.mjs
+# 5. 自动化检查（业务回归 + 身份安全 + 多角色/社团管理员/清退）
+node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs
 node --test tests/campus-models.test.mjs
 node scripts/verify-static.mjs
 powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
@@ -90,13 +90,13 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 - 运行时需要 `C:\Windows\System32\winsqlite3.dll` 和 `bcrypt.dll`；运行脚本会把 Cangjie runtime 的 `lib\windows_x86_64_cjnative` 加入当前进程 PATH。
 - 默认数据库：`cangjie_server\data\campus.db`；服务默认绑定 `127.0.0.1`。可用 `CAMPUS_DB`、`CAMPUS_PORT`、`CAMPUS_BIND`、`CAMPUS_SEED_PASSWORD`、`CAMPUS_SESSION_TTL_HOURS` 覆盖；`run-server.ps1` 也支持 `-DbPath`、`-Port`。
 - 数据库文件和 `cangjie_server\build\` 已加入 `.gitignore`。若服务正在运行，重新编译同路径 exe 可能因文件占用失败；先 Ctrl+C 停服务。
-- 第一次启动数据库为空时会建业务 4 表 + 认证 3 表（`auth_credentials`/`auth_sessions`/`auth_events`）并写入种子和种子账号凭据；已有旧库会补建认证结构并为种子账号补凭据，不覆盖已有数据。重置通过管理员调用 `POST /api/reset` 或 App 管理员控制台。
+- 第一次启动数据库为空时会建业务/角色 5 表（`users`/`clubs`/`activities`/`signups`/`club_admins`）+ 认证 3 表（`auth_credentials`/`auth_sessions`/`auth_events`），写入种子和种子账号凭据。旧 v2 库启动时自动迁移到 schema v3：角色枚举变为 `student`/`club_admin`/`system_admin`，旧的 `clubs.leader_id` 回填 `club_admins`，`signups` 增加 `removed` 状态与 `removed_at`/`removed_by`，原活动和报名保留。重置只能由系统管理员通过 `POST /api/reset` 或 App 的“系统管理”调用。
 - SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务只面向本机/模拟器演示。
 
 ## 签名情况
 
 - 没有配置正式签名材料；`signature generate` 需要可用的华为签名设备/资格，当前模拟器流程不需要它。
-- `devecocli build` 会提示 `Will skip sign 'hos_hap'`，并产出 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`（约 0.4 MB）。
+- `devecocli build` 会提示 `Will skip sign 'hos_hap'`，并产出 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`（本轮约 0.6 MB）。
 - `devecocli run --device 127.0.0.1:5555 --module entry` 已实际安装、启动成功。
 - **没有在真机验证 unsigned HAP 的安装**；真机需要签名和对应的调试/发布证书。
 
