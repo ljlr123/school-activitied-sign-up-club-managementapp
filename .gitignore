@@ -26,3 +26,6 @@ node_modules/
 # OS
 .DS_Store
 Thumbs.db
+
+# Emulator-only demo artifact kept with the delivery
+!deliverables/campus-hub-unsigned.hap
