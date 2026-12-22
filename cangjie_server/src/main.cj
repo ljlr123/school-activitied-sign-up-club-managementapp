@@ -15,6 +15,27 @@ foreign func sqlite3_finalize(stmt: CPointer<UInt8>): Int32
 foreign func sqlite3_column_text(stmt: CPointer<UInt8>, iCol: Int32): CString
 foreign func sqlite3_column_int64(stmt: CPointer<UInt8>, iCol: Int32): Int64
 foreign func sqlite3_last_insert_rowid(db: CPointer<UInt8>): Int64
+foreign func sqlite3_bind_text(stmt: CPointer<UInt8>, index: Int32, value: CString, nByte: Int32,
+    destructor: CPointer<UInt8>): Int32
+foreign func sqlite3_bind_int64(stmt: CPointer<UInt8>, index: Int32, value: Int64): Int32
+
+// Windows CNG (bcrypt.dll) supplies PBKDF2-HMAC-SHA256, SHA-256 and CSPRNG.
+foreign func BCryptOpenAlgorithmProvider(phAlgorithm: CPointer<CPointer<UInt8>>,
+    pszAlgId: CPointer<UInt16>, pszImplementation: CPointer<UInt16>, dwFlags: UInt32): Int32
+foreign func BCryptCloseAlgorithmProvider(hAlgorithm: CPointer<UInt8>, dwFlags: UInt32): Int32
+foreign func BCryptDeriveKeyPBKDF2(hPrf: CPointer<UInt8>, pbPassword: CPointer<UInt8>,
+    cbPassword: UInt32, pbSalt: CPointer<UInt8>, cbSalt: UInt32, cIterations: UInt64,
+    pbDerivedKey: CPointer<UInt8>, cbDerivedKey: UInt32, dwFlags: UInt32): Int32
+foreign func BCryptCreateHash(hAlgorithm: CPointer<UInt8>, phHash: CPointer<CPointer<UInt8>>,
+    pbHashObject: CPointer<UInt8>, cbHashObject: UInt32, pbSecret: CPointer<UInt8>,
+    cbSecret: UInt32, dwFlags: UInt32): Int32
+foreign func BCryptHashData(hHash: CPointer<UInt8>, pbInput: CPointer<UInt8>,
+    cbInput: UInt32, dwFlags: UInt32): Int32
+foreign func BCryptFinishHash(hHash: CPointer<UInt8>, pbOutput: CPointer<UInt8>,
+    cbOutput: UInt32, dwFlags: UInt32): Int32
+foreign func BCryptDestroyHash(hHash: CPointer<UInt8>): Int32
+foreign func BCryptGenRandom(hAlgorithm: CPointer<UInt8>, pbBuffer: CPointer<UInt8>,
+    cbBuffer: UInt32, dwFlags: UInt32): Int32
 
 foreign func time(tloc: CPointer<Int64>): Int64
 
@@ -30,9 +51,63 @@ class Outcome {
     }
 }
 
+class AuthContext {
+    let ok: Bool
+    let userId: String
+    let role: String
+    let clubId: String
+
+    init(ok: Bool, userId: String, role: String, clubId: String) {
+        this.ok = ok
+        this.userId = userId
+        this.role = role
+        this.clubId = clubId
+    }
+}
+
+class LoginResult {
+    let ok: Bool
+    let code: String
+    let message: String
+    let token: String
+    let expiresAt: Int64
+
+    init(ok: Bool, code: String, message: String, token: String, expiresAt: Int64) {
+        this.ok = ok
+        this.code = code
+        this.message = message
+        this.token = token
+        this.expiresAt = expiresAt
+    }
+}
+
+class SqlParam {
+    let isText: Bool
+    let text: String
+    let number: Int64
+
+    init(isText: Bool, text: String, number: Int64) {
+        this.isText = isText
+        this.text = text
+        this.number = number
+    }
+}
+
+func textParam(value: String): SqlParam {
+    return SqlParam(true, value, 0)
+}
+
+func intParam(value: Int64): SqlParam {
+    return SqlParam(false, "", value)
+}
+
 func currentMillis(): Int64 {
     let seconds = unsafe { time(CPointer<Int64>()) }
     return seconds * 1000
+}
+
+func passwordIterations(): Int64 {
+    return 600000
 }
 
 func sqlText(value: String): String {
@@ -128,6 +203,199 @@ func queryValue(query: String, key: String): String {
     return ""
 }
 
+func asciiLower(value: String): String {
+    let bytes = value.toArray()
+    let out = ArrayList<UInt8>()
+    for (b in bytes) {
+        let code = Int64(b)
+        if (code >= 65 && code <= 90) {
+            out.add(UInt8(code + 32))
+        } else {
+            out.add(b)
+        }
+    }
+    return String.fromUtf8(out.toArray())
+}
+
+func headerValue(headerText: String, wantedName: String): String {
+    let wanted = asciiLower(wantedName)
+    let lines = headerText.split("\r\n")
+    for (line in lines) {
+        let fields = line.split(":")
+        if (fields.size >= 2) {
+            if (asciiLower(fields[0].trimAscii()) == wanted) {
+                return fields[1].trimAscii()
+            }
+        }
+    }
+    return ""
+}
+
+func headerBlock(request: String): String {
+    let parts = request.split("\r\n\r\n")
+    if (parts.size > 0) {
+        return parts[0]
+    }
+    return ""
+}
+
+func requestBody(request: String): String {
+    let parts = request.split("\r\n\r\n")
+    if (parts.size > 1) {
+        return parts[1]
+    }
+    return ""
+}
+
+func contentLengthOfRequest(request: String): Int64 {
+    let headerText = headerBlock(request)
+    if (headerValue(headerText, "transfer-encoding").size > 0) {
+        return -1
+    }
+    let rawLength = headerValue(headerText, "content-length")
+    if (rawLength.size == 0) {
+        return 0
+    }
+    let parsed = parseIntSafe(rawLength)
+    if (parsed < 0) {
+        return -1
+    }
+    return parsed
+}
+
+func bearerTokenFromRequest(request: String): String {
+    let authorization = headerValue(headerBlock(request), "authorization")
+    let pieces = authorization.split(" ")
+    if (pieces.size == 2 && asciiLower(pieces[0]) == "bearer" && pieces[1].size > 0) {
+        return pieces[1]
+    }
+    return ""
+}
+
+func bytesToHex(bytes: Array<UInt8>): String {
+    let digits: Array<String> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    var out = ""
+    for (b in bytes) {
+        let value = Int64(b)
+        out = out + digits[value / 16] + digits[value % 16]
+    }
+    return out
+}
+
+func hexToBytes(text: String): Array<UInt8> {
+    let chars = text.toArray()
+    if (chars.size % 2 != 0) {
+        return Array<UInt8>(0, repeat: 0)
+    }
+    let out = Array<UInt8>(chars.size / 2, repeat: 0)
+    var i: Int64 = 0
+    while (i < out.size) {
+        let high = hexValue(chars[i * 2])
+        let low = hexValue(chars[i * 2 + 1])
+        if (high < 0 || low < 0) {
+            return Array<UInt8>(0, repeat: 0)
+        }
+        out[i] = UInt8(high * 16 + low)
+        i += 1
+    }
+    return out
+}
+
+func randomBytes(size: Int64): Array<UInt8> {
+    let buffer = Array<UInt8>(size, repeat: 0)
+    unsafe {
+        let raw = acquireArrayRawData(buffer)
+        let rc = BCryptGenRandom(CPointer<UInt8>(), raw.pointer, UInt32(size), 2)
+        releaseArrayRawData(raw)
+        if (rc != 0) {
+            throw Exception("BCryptGenRandom failed: " + rc.toString())
+        }
+    }
+    return buffer
+}
+
+func randomHex(byteCount: Int64): String {
+    return bytesToHex(randomBytes(byteCount))
+}
+
+func openCngAlgorithm(hmac: Bool): CPointer<UInt8> {
+    let algorithm: Array<UInt16> = [83, 72, 65, 50, 53, 54, 0]
+    unsafe {
+        let raw = acquireArrayRawData(algorithm)
+        var handle = CPointer<UInt8>()
+        let flags: UInt32 = if (hmac) { 8 } else { 0 }
+        let rc = BCryptOpenAlgorithmProvider(inout handle, raw.pointer, CPointer<UInt16>(), flags)
+        releaseArrayRawData(raw)
+        if (rc != 0) {
+            throw Exception("BCryptOpenAlgorithmProvider failed: " + rc.toString())
+        }
+        return handle
+    }
+}
+
+func sha256Hex(value: String): String {
+    let input = value.toArray()
+    let output = Array<UInt8>(32, repeat: 0)
+    let algorithm = openCngAlgorithm(false)
+    unsafe {
+        var hash = CPointer<UInt8>()
+        let rc1 = BCryptCreateHash(algorithm, inout hash, CPointer<UInt8>(), 0, CPointer<UInt8>(), 0, 0)
+        if (rc1 != 0) {
+            BCryptCloseAlgorithmProvider(algorithm, 0)
+            throw Exception("BCryptCreateHash failed: " + rc1.toString())
+        }
+        let inputRaw = acquireArrayRawData(input)
+        let rc2 = BCryptHashData(hash, inputRaw.pointer, UInt32(input.size), 0)
+        releaseArrayRawData(inputRaw)
+        let outputRaw = acquireArrayRawData(output)
+        let rc3 = BCryptFinishHash(hash, outputRaw.pointer, 32, 0)
+        releaseArrayRawData(outputRaw)
+        BCryptDestroyHash(hash)
+        BCryptCloseAlgorithmProvider(algorithm, 0)
+        if (rc2 != 0 || rc3 != 0) {
+            throw Exception("SHA-256 failed: " + rc2.toString() + "/" + rc3.toString())
+        }
+    }
+    return bytesToHex(output)
+}
+
+func pbkdf2Hex(password: String, saltHex: String, iterations: Int64): String {
+    let salt = hexToBytes(saltHex)
+    let passwordBytes = password.toArray()
+    let output = Array<UInt8>(32, repeat: 0)
+    let algorithm = openCngAlgorithm(true)
+    unsafe {
+        let passwordRaw = acquireArrayRawData(passwordBytes)
+        let saltRaw = acquireArrayRawData(salt)
+        let outputRaw = acquireArrayRawData(output)
+        let rc = BCryptDeriveKeyPBKDF2(algorithm, passwordRaw.pointer, UInt32(passwordBytes.size),
+            saltRaw.pointer, UInt32(salt.size), UInt64(iterations), outputRaw.pointer, 32, 0)
+        releaseArrayRawData(passwordRaw)
+        releaseArrayRawData(saltRaw)
+        releaseArrayRawData(outputRaw)
+        BCryptCloseAlgorithmProvider(algorithm, 0)
+        if (rc != 0) {
+            throw Exception("PBKDF2 failed: " + rc.toString())
+        }
+    }
+    return bytesToHex(output)
+}
+
+func constantTimeEquals(left: String, right: String): Bool {
+    let a = left.toArray()
+    let b = right.toArray()
+    if (a.size != b.size) {
+        return false
+    }
+    var diff: Int64 = 0
+    var i: Int64 = 0
+    while (i < a.size) {
+        diff = diff | (Int64(a[i]) ^ Int64(b[i]))
+        i += 1
+    }
+    return diff == 0
+}
+
 func errorBody(code: String, message: String): String {
     return "{\"ok\":false,\"code\":" + jsonString(code) + ",\"message\":" + jsonString(message) + "}"
 }
@@ -141,12 +409,51 @@ func actionBody(outcome: Outcome, snapshot: String): String {
     return body + "}"
 }
 
+func loginBody(result: LoginResult, snapshot: String): String {
+    var body = "{\"ok\":" + boolJson(result.ok) + ",\"code\":" + jsonString(result.code) +
+        ",\"message\":" + jsonString(result.message)
+    if (result.ok) {
+        body = body + ",\"token\":" + jsonString(result.token) + ",\"expiresAt\":" + result.expiresAt.toString()
+        if (snapshot.size > 0) {
+            body = body + ",\"snapshot\":" + snapshot
+        }
+    }
+    return body + "}"
+}
+
+func authFailureStatus(code: String): String {
+    if (code == "login_locked") {
+        return "429 Too Many Requests"
+    }
+    if (code == "account_exists") {
+        return "409 Conflict"
+    }
+    if (code == "internal_error") {
+        return "500 Internal Server Error"
+    }
+    if (code == "invalid_credentials") {
+        return "401 Unauthorized"
+    }
+    return "400 Bad Request"
+}
+
+func outcomeStatus(outcome: Outcome): String {
+    if (outcome.ok) {
+        return "200 OK"
+    }
+    if (outcome.code == "role_denied") {
+        return "403 Forbidden"
+    }
+    if (outcome.code == "internal_error") {
+        return "500 Internal Server Error"
+    }
+    return "200 OK"
+}
+
 func httpResponse(status: String, body: String): String {
     return "HTTP/1.1 " + status + "\r\nContent-Type: application/json; charset=utf-8\r\n" +
         "Content-Length: " + body.toArray().size.toString() + "\r\n" +
-        "Connection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n" +
-        "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-        "Access-Control-Allow-Headers: Content-Type\r\n\r\n" + body
+        "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n" + body
 }
 
 class SqliteDb {
@@ -240,6 +547,116 @@ class SqliteDb {
     func lastInsertRowId(): Int64 {
         return unsafe { sqlite3_last_insert_rowid(this.handle) }
     }
+
+    func bindAll(stmt: CPointer<UInt8>, params: Array<SqlParam>): ArrayList<CString> {
+        let allocated = ArrayList<CString>()
+        unsafe {
+            var i: Int64 = 0
+            while (i < params.size) {
+                let param = params[i]
+                var rc: Int32 = 0
+                if (param.isText) {
+                    let value = LibC.mallocCString(param.text)
+                    allocated.add(value)
+                    rc = sqlite3_bind_text(stmt, Int32(i + 1), value, -1, CPointer<UInt8>())
+                } else {
+                    rc = sqlite3_bind_int64(stmt, Int32(i + 1), param.number)
+                }
+                if (rc != 0) {
+                    throw Exception("SQL bind failed: " + sqlite3_errmsg(this.handle).toString())
+                }
+                i += 1
+            }
+        }
+        return allocated
+    }
+
+    func releaseBoundTexts(items: ArrayList<CString>): Unit {
+        unsafe {
+            var i: Int64 = 0
+            while (i < items.size) {
+                LibC.free(items[i])
+                i += 1
+            }
+        }
+    }
+
+    func execBound(sql: String, params: Array<SqlParam>): Unit {
+        unsafe {
+            let cSql = LibC.mallocCString(sql)
+            var stmt = CPointer<UInt8>()
+            let rc = sqlite3_prepare_v2(this.handle, cSql, -1, inout stmt, CPointer<CPointer<UInt8>>())
+            LibC.free(cSql)
+            if (rc != 0) {
+                throw Exception("SQL prepare failed: " + sqlite3_errmsg(this.handle).toString())
+            }
+            let allocated = this.bindAll(stmt, params)
+            let stepRc = sqlite3_step(stmt)
+            let message = if (stepRc == 100 || stepRc == 101) { "" } else { sqlite3_errmsg(this.handle).toString() }
+            sqlite3_finalize(stmt)
+            this.releaseBoundTexts(allocated)
+            if (stepRc != 100 && stepRc != 101) {
+                throw Exception("SQL step failed: " + message)
+            }
+        }
+    }
+
+    func queryTextBound(sql: String, params: Array<SqlParam>): String {
+        unsafe {
+            let cSql = LibC.mallocCString(sql)
+            var stmt = CPointer<UInt8>()
+            let rc = sqlite3_prepare_v2(this.handle, cSql, -1, inout stmt, CPointer<CPointer<UInt8>>())
+            LibC.free(cSql)
+            if (rc != 0) {
+                throw Exception("SQL query prepare failed: " + sqlite3_errmsg(this.handle).toString())
+            }
+            let allocated = this.bindAll(stmt, params)
+            let stepRc = sqlite3_step(stmt)
+            var result: String = ""
+            var message = ""
+            if (stepRc == 100) {
+                let textPtr = sqlite3_column_text(stmt, 0)
+                if (!textPtr.isNull()) {
+                    result = textPtr.toString()
+                }
+            } else if (stepRc != 101) {
+                message = sqlite3_errmsg(this.handle).toString()
+            }
+            sqlite3_finalize(stmt)
+            this.releaseBoundTexts(allocated)
+            if (stepRc != 100 && stepRc != 101) {
+                throw Exception("SQL query step failed: " + message)
+            }
+            return result
+        }
+    }
+
+    func queryIntBound(sql: String, params: Array<SqlParam>): Int64 {
+        unsafe {
+            let cSql = LibC.mallocCString(sql)
+            var stmt = CPointer<UInt8>()
+            let rc = sqlite3_prepare_v2(this.handle, cSql, -1, inout stmt, CPointer<CPointer<UInt8>>())
+            LibC.free(cSql)
+            if (rc != 0) {
+                throw Exception("SQL query prepare failed: " + sqlite3_errmsg(this.handle).toString())
+            }
+            let allocated = this.bindAll(stmt, params)
+            let stepRc = sqlite3_step(stmt)
+            var value: Int64 = 0
+            var message = ""
+            if (stepRc == 100) {
+                value = sqlite3_column_int64(stmt, 0)
+            } else if (stepRc != 101) {
+                message = sqlite3_errmsg(this.handle).toString()
+            }
+            sqlite3_finalize(stmt)
+            this.releaseBoundTexts(allocated)
+            if (stepRc != 100 && stepRc != 101) {
+                throw Exception("SQL query step failed: " + message)
+            }
+            return value
+        }
+    }
 }
 
 class CampusService {
@@ -252,11 +669,16 @@ class CampusService {
     func bootstrap(): Unit {
         this.db.exec("PRAGMA foreign_keys = ON")
         this.ensureSchema()
+        this.ensureAuthSchema()
         if (this.db.queryInt("SELECT COUNT(*) FROM users") == 0) {
-            let outcome = this.resetDemo(currentMillis())
+            let now = currentMillis()
+            let outcome = this.resetDemo(now)
             if (!outcome.ok) {
                 throw Exception(outcome.message)
             }
+            this.seedMissingCredentials(now)
+        } else {
+            this.seedMissingCredentials(currentMillis())
         }
     }
 
@@ -273,6 +695,53 @@ class CampusService {
         for (statement in statements) {
             this.db.exec(statement)
         }
+    }
+
+    func ensureAuthSchema(): Unit {
+        let statements: Array<String> = [
+            "CREATE TABLE IF NOT EXISTS auth_credentials (user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE, password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, iterations INTEGER NOT NULL, algorithm TEXT NOT NULL, failed_attempts INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS auth_sessions (session_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS auth_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, event TEXT NOT NULL, created_at INTEGER NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_student_id ON users(student_id)",
+            "CREATE INDEX IF NOT EXISTS ix_auth_sessions_user ON auth_sessions(user_id)",
+            "PRAGMA user_version = 2"
+        ]
+        for (statement in statements) {
+            this.db.exec(statement)
+        }
+    }
+
+    func seedPassword(): String {
+        let configured = getVariable("CAMPUS_SEED_PASSWORD").getOrDefault({ => "Campus@2026" })
+        if (configured.size == 0) {
+            return "Campus@2026"
+        }
+        return configured
+    }
+
+    func seedMissingCredentials(now: Int64): Unit {
+        let userIds: Array<String> = ["u_wang", "u_li", "u_zhou", "u_zhao", "u_admin"]
+        let initialPassword = this.seedPassword()
+        for (userId in userIds) {
+            let existing = this.db.queryIntBound("SELECT COUNT(*) FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            if (existing == 0) {
+                let userExists = this.db.queryIntBound("SELECT COUNT(*) FROM users WHERE user_id = ?",
+                    [textParam(userId)])
+                if (userExists > 0) {
+                    let salt = randomHex(16)
+                    let hash = pbkdf2Hex(initialPassword, salt, passwordIterations())
+                    this.db.execBound("INSERT INTO auth_credentials(user_id,password_hash,password_salt,iterations,algorithm,created_at,failed_attempts,locked_until) VALUES(?,?,?,?,?,?,0,0)",
+                        [textParam(userId), textParam(hash), textParam(salt), intParam(passwordIterations()),
+                        textParam("pbkdf2-hmac-sha256"), intParam(now)])
+                }
+            }
+        }
+    }
+
+    func auditEvent(userId: String, event: String, now: Int64): Unit {
+        this.db.execBound("INSERT INTO auth_events(user_id,event,created_at) VALUES(?,?,?)",
+            [textParam(userId), textParam(event), intParam(now)])
     }
 
     func addSeedUser(userId: String, name: String, studentId: String, role: String, college: String, clubId: String): Unit {
@@ -347,12 +816,16 @@ class CampusService {
     func resetDemo(now: Int64): Outcome {
         this.db.exec("BEGIN IMMEDIATE")
         try {
+            this.db.exec("DELETE FROM auth_events")
+            this.db.exec("DELETE FROM auth_sessions")
+            this.db.exec("DELETE FROM auth_credentials")
             this.db.exec("DELETE FROM signups")
             this.db.exec("DELETE FROM activities")
             this.db.exec("DELETE FROM clubs")
             this.db.exec("DELETE FROM users")
-            this.db.exec("DELETE FROM sqlite_sequence WHERE name IN ('signups','activities')")
+            this.db.exec("DELETE FROM sqlite_sequence WHERE name IN ('signups','activities','auth_sessions','auth_events')")
             this.seedData(now)
+            this.seedMissingCredentials(now)
             this.db.exec("COMMIT")
             return Outcome(true, "reset", "演示数据已重置")
         } catch (e: Exception) {
@@ -365,15 +838,178 @@ class CampusService {
         }
     }
 
-    func login(userId: String): Outcome {
+    func sessionTtlMs(): Int64 {
+        let configured = getVariable("CAMPUS_SESSION_TTL_HOURS").getOrDefault({ => "168" })
+        var hours = parseIntSafe(configured)
+        if (hours < 1 || hours > 2160) {
+            hours = 168
+        }
+        return hours * 3600000
+    }
+
+    func issueSession(userId: String, now: Int64): LoginResult {
+        let token = randomHex(32)
+        let expiresAt = now + this.sessionTtlMs()
+        this.db.execBound("INSERT INTO auth_sessions(user_id,token_hash,created_at,expires_at,revoked_at,last_seen_at) VALUES(?,?,?,?,0,?)",
+            [textParam(userId), textParam(sha256Hex(token)), intParam(now), intParam(expiresAt), intParam(now)])
+        return LoginResult(true, "logged_in", "登录成功", token, expiresAt)
+    }
+
+    func authenticateToken(token: String, now: Int64): AuthContext {
+        if (token.size == 0) {
+            return AuthContext(false, "", "", "")
+        }
+        let tokenHash = sha256Hex(token)
+        let userId = this.db.queryTextBound("SELECT user_id FROM auth_sessions WHERE token_hash = ? AND revoked_at = 0 AND expires_at > ?",
+            [textParam(tokenHash), intParam(now)])
         if (userId.size == 0) {
-            return Outcome(false, "user_missing", "请选择体验账号")
+            return AuthContext(false, "", "", "")
         }
-        let count = this.db.queryInt("SELECT COUNT(*) FROM users WHERE user_id = " + sqlText(userId))
-        if (count == 0) {
-            return Outcome(false, "user_missing", "这个演示账号不存在")
+        let role = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(userId)])
+        let clubId = this.db.queryTextBound("SELECT club_id FROM users WHERE user_id = ?", [textParam(userId)])
+        if (role.size == 0) {
+            return AuthContext(false, "", "", "")
         }
-        return Outcome(true, "logged_in", "登录成功")
+        this.db.execBound("UPDATE auth_sessions SET last_seen_at = ? WHERE token_hash = ?",
+            [intParam(now), textParam(tokenHash)])
+        return AuthContext(true, userId, role, clubId)
+    }
+
+    func revokeSession(token: String, userId: String, now: Int64): Outcome {
+        this.db.execBound("UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at = 0",
+            [intParam(now), textParam(sha256Hex(token))])
+        this.auditEvent(userId, "logout", now)
+        return Outcome(true, "logged_out", "已退出登录")
+    }
+
+    func registerStudent(studentId: String, name: String, college: String, password: String, now: Int64): LoginResult {
+        let cleanId = studentId.trimAscii()
+        let cleanName = name.trimAscii()
+        let cleanCollege = college.trimAscii()
+        if (cleanId.size < 5 || cleanId.size > 20) {
+            return LoginResult(false, "invalid_student_id", "学号需为 5 至 20 位数字", "", 0)
+        }
+        for (b in cleanId.toArray()) {
+            if (Int64(b) < 48 || Int64(b) > 57) {
+                return LoginResult(false, "invalid_student_id", "学号需为 5 至 20 位数字", "", 0)
+            }
+        }
+        if (cleanName.size == 0 || cleanName.size > 60) {
+            return LoginResult(false, "invalid_name", "请填写姓名，长度不能超过 60 字节", "", 0)
+        }
+        if (cleanCollege.size == 0 || cleanCollege.size > 100) {
+            return LoginResult(false, "invalid_college", "请填写学院，长度不能超过 100 字节", "", 0)
+        }
+        if (password.size < 10 || password.size > 128) {
+            return LoginResult(false, "invalid_password", "密码长度需为 10 至 128 个字符", "", 0)
+        }
+        if (password == cleanId) {
+            return LoginResult(false, "invalid_password", "密码不能与学号相同", "", 0)
+        }
+
+        let salt = randomHex(16)
+        let iterations: Int64 = passwordIterations()
+        let hash = pbkdf2Hex(password, salt, iterations)
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let exists = this.db.queryIntBound("SELECT COUNT(*) FROM users WHERE student_id = ?", [textParam(cleanId)])
+            if (exists > 0) {
+                this.db.exec("ROLLBACK")
+                return LoginResult(false, "account_exists", "这个学号已经注册过了", "", 0)
+            }
+            var userId = ""
+            var attempts: Int64 = 0
+            while (attempts < 5 && userId.size == 0) {
+                let candidate = "u_" + randomHex(8)
+                let used = this.db.queryIntBound("SELECT COUNT(*) FROM users WHERE user_id = ?", [textParam(candidate)])
+                if (used == 0) {
+                    userId = candidate
+                }
+                attempts += 1
+            }
+            if (userId.size == 0) {
+                this.db.exec("ROLLBACK")
+                return LoginResult(false, "internal_error", "注册失败，请稍后重试", "", 0)
+            }
+            this.db.execBound("INSERT INTO users(user_id,name,student_id,role,college,club_id) VALUES(?,?,?,'student',?,'')",
+                [textParam(userId), textParam(cleanName), textParam(cleanId), textParam(cleanCollege)])
+            this.db.execBound("INSERT INTO auth_credentials(user_id,password_hash,password_salt,iterations,algorithm,created_at,failed_attempts,locked_until) VALUES(?,?,?,?,?,?,0,0)",
+                [textParam(userId), textParam(hash), textParam(salt), intParam(iterations),
+                textParam("pbkdf2-hmac-sha256"), intParam(now)])
+            let session = this.issueSession(userId, now)
+            this.auditEvent(userId, "register", now)
+            this.db.exec("COMMIT")
+            return LoginResult(true, "registered", "注册成功，已自动登录", session.token, session.expiresAt)
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return LoginResult(false, "internal_error", "注册失败，请稍后重试", "", 0)
+        }
+    }
+
+    func loginWithPassword(studentId: String, password: String, now: Int64): LoginResult {
+        let cleanId = studentId.trimAscii()
+        let invalid = LoginResult(false, "invalid_credentials", "账号或密码不正确", "", 0)
+        if (cleanId.size == 0 || cleanId.size > 20 || password.size == 0 || password.size > 128) {
+            return invalid
+        }
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let userId = this.db.queryTextBound("SELECT user_id FROM users WHERE student_id = ?", [textParam(cleanId)])
+            let credentialCount = this.db.queryIntBound("SELECT COUNT(*) FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            if (userId.size == 0 || credentialCount == 0) {
+                let _ = pbkdf2Hex(password, "00112233445566778899aabbccddeeff", passwordIterations())
+                this.db.exec("ROLLBACK")
+                return invalid
+            }
+            let hash = this.db.queryTextBound("SELECT password_hash FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            let salt = this.db.queryTextBound("SELECT password_salt FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            let iterations = this.db.queryIntBound("SELECT iterations FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            let lockedUntil = this.db.queryIntBound("SELECT locked_until FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            if (lockedUntil > now) {
+                this.db.exec("ROLLBACK")
+                return LoginResult(false, "login_locked", "登录失败次数过多，请稍后再试", "", 0)
+            }
+            let computed = pbkdf2Hex(password, salt, iterations)
+            if (!constantTimeEquals(computed, hash)) {
+                let failed = this.db.queryIntBound("SELECT failed_attempts FROM auth_credentials WHERE user_id = ?",
+                    [textParam(userId)])
+                let next = failed + 1
+                if (next >= 5) {
+                    this.db.execBound("UPDATE auth_credentials SET failed_attempts = 0, locked_until = ? WHERE user_id = ?",
+                        [intParam(now + 15 * 60000), textParam(userId)])
+                    this.auditEvent(userId, "login_locked", now)
+                    this.db.exec("COMMIT")
+                    return LoginResult(false, "login_locked", "登录失败次数过多，请 15 分钟后再试", "", 0)
+                }
+                this.db.execBound("UPDATE auth_credentials SET failed_attempts = ? WHERE user_id = ?",
+                    [intParam(next), textParam(userId)])
+                this.auditEvent(userId, "login_fail", now)
+                this.db.exec("COMMIT")
+                return invalid
+            }
+            this.db.execBound("UPDATE auth_credentials SET failed_attempts = 0, locked_until = 0 WHERE user_id = ?",
+                [textParam(userId)])
+            let session = this.issueSession(userId, now)
+            this.auditEvent(userId, "login_ok", now)
+            this.db.exec("COMMIT")
+            return session
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return LoginResult(false, "internal_error", "服务内部错误，请稍后重试", "", 0)
+        }
     }
 
     func signup(userId: String, activityId: String, now: Int64): Outcome {
@@ -618,7 +1254,8 @@ class CampusService {
 }
 
 func routeRequest(request: String, service: CampusService): String {
-    let lines = request.split("\r\n")
+    let headerText = headerBlock(request)
+    let lines = headerText.split("\r\n")
     if (lines.size == 0) {
         return httpResponse("400 Bad Request", errorBody("bad_request", "请求格式不正确"))
     }
@@ -634,71 +1271,98 @@ func routeRequest(request: String, service: CampusService): String {
     if (targetParts.size > 1) {
         query = targetParts[1]
     }
+    let now = currentMillis()
 
-    if (method == "OPTIONS") {
-        return httpResponse("204 No Content", "")
-    }
     if (path == "/api/health" && method == "GET") {
         return httpResponse("200 OK", "{\"ok\":true,\"service\":\"campus-cangjie-server\",\"storage\":\"sqlite\"}")
     }
-    if (path == "/api/login" && method == "POST") {
-        let userId = queryValue(query, "userId")
-        let result = service.login(userId)
+    if (path == "/api/auth/login" && method == "POST") {
+        let body = requestBody(request)
+        let result = service.loginWithPassword(queryValue(body, "studentId"), queryValue(body, "password"), now)
         if (!result.ok) {
-            return httpResponse("200 OK", actionBody(result, ""))
+            return httpResponse(authFailureStatus(result.code), errorBody(result.code, result.message))
         }
-        return httpResponse("200 OK", actionBody(result, service.snapshotJson(userId)))
+        let auth = service.authenticateToken(result.token, now)
+        if (!auth.ok) {
+            return httpResponse("500 Internal Server Error", errorBody("internal_error", "登录状态创建失败"))
+        }
+        return httpResponse("200 OK", loginBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/auth/register" && method == "POST") {
+        let body = requestBody(request)
+        let result = service.registerStudent(queryValue(body, "studentId"), queryValue(body, "name"),
+            queryValue(body, "college"), queryValue(body, "password"), now)
+        if (!result.ok) {
+            return httpResponse(authFailureStatus(result.code), errorBody(result.code, result.message))
+        }
+        let auth = service.authenticateToken(result.token, now)
+        if (!auth.ok) {
+            return httpResponse("500 Internal Server Error", errorBody("internal_error", "登录状态创建失败"))
+        }
+        return httpResponse("201 Created", loginBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/login") {
+        return httpResponse("404 Not Found", errorBody("not_found", "接口不存在"))
+    }
+
+    let token = bearerTokenFromRequest(request)
+    let auth = service.authenticateToken(token, now)
+    if (!auth.ok) {
+        return httpResponse("401 Unauthorized", errorBody("session_invalid", "登录已失效，请重新登录"))
+    }
+
+    if (path == "/api/auth/logout" && method == "POST") {
+        let result = service.revokeSession(token, auth.userId, now)
+        return httpResponse("200 OK", actionBody(result, ""))
     }
     if (path == "/api/snapshot" && method == "GET") {
-        let userId = queryValue(query, "userId")
-        let result = service.login(userId)
-        if (!result.ok) {
-            return httpResponse("200 OK", actionBody(result, ""))
-        }
-        return httpResponse("200 OK", actionBody(Outcome(true, "ok", "数据已加载"), service.snapshotJson(userId)))
+        let result = Outcome(true, "ok", "数据已加载")
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
     }
     if (path == "/api/signup" && method == "POST") {
-        let userId = queryValue(query, "userId")
         let activityId = queryValue(query, "activityId")
-        let result = service.signup(userId, activityId, currentMillis())
+        let result = service.signup(auth.userId, activityId, now)
         if (!result.ok) {
-            return httpResponse("200 OK", actionBody(result, ""))
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }
-        return httpResponse("200 OK", actionBody(result, service.snapshotJson(userId)))
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
     }
     if (path == "/api/cancel" && method == "POST") {
-        let userId = queryValue(query, "userId")
         let activityId = queryValue(query, "activityId")
-        let result = service.cancelSignup(userId, activityId, currentMillis())
+        let result = service.cancelSignup(auth.userId, activityId, now)
         if (!result.ok) {
-            return httpResponse("200 OK", actionBody(result, ""))
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }
-        return httpResponse("200 OK", actionBody(result, service.snapshotJson(userId)))
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
     }
     if (path == "/api/publish" && method == "POST") {
-        let userId = queryValue(query, "userId")
         let title = queryValue(query, "title")
         let location = queryValue(query, "location")
         let summary = queryValue(query, "summary")
         let capacity = parseIntSafe(queryValue(query, "capacity"))
-        let result = service.publishActivity(userId, title, location, summary, capacity, currentMillis())
+        let result = service.publishActivity(auth.userId, title, location, summary, capacity, now)
         if (!result.ok) {
-            return httpResponse("200 OK", actionBody(result, ""))
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }
-        return httpResponse("200 OK", actionBody(result, service.snapshotJson(userId)))
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
     }
     if (path == "/api/roster" && method == "GET") {
-        let userId = queryValue(query, "userId")
         let activityId = queryValue(query, "activityId")
-        let permission = service.rosterPermission(userId, activityId)
+        let permission = service.rosterPermission(auth.userId, activityId)
         if (!permission.ok) {
-            return httpResponse("200 OK", actionBody(permission, ""))
+            return httpResponse(outcomeStatus(permission), actionBody(permission, ""))
         }
         let roster = service.rosterJson(activityId)
         return httpResponse("200 OK", "{\"ok\":true,\"code\":\"ok\",\"message\":\"名单已加载\",\"roster\":" + roster + "}")
     }
     if (path == "/api/reset" && method == "POST") {
-        let result = service.resetDemo(currentMillis())
+        if (auth.role != "admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有管理员可以重置演示数据"))
+        }
+        let result = service.resetDemo(now)
+        if (result.ok) {
+            service.auditEvent(auth.userId, "reset", now)
+        }
         return httpResponse("200 OK", actionBody(result, ""))
     }
     return httpResponse("404 Not Found", errorBody("not_found", "接口不存在"))
@@ -706,9 +1370,12 @@ func routeRequest(request: String, service: CampusService): String {
 
 func handleClient(client: TcpSocket, service: CampusService): Unit {
     let chunks = ArrayList<UInt8>()
-    var complete = false
     var attempts: Int64 = 0
-    while (attempts < 8 && !complete) {
+    var expectedTotal: Int64 = -1
+    var payloadTooLarge = false
+    var malformedLength = false
+    var headerTooLarge = false
+    while (attempts < 16) {
         let buffer = Array<UInt8>(8192, repeat: 0)
         let count = client.read(buffer)
         if (count <= 0) {
@@ -720,12 +1387,42 @@ func handleClient(client: TcpSocket, service: CampusService): Unit {
             i += 1
         }
         let current = String.fromUtf8(chunks.toArray())
-        if (current.contains("\r\n\r\n")) {
-            complete = true
+        let parts = current.split("\r\n\r\n")
+        if (parts.size > 1) {
+            let headerBytes = parts[0].toArray().size + 4
+            if (headerBytes > 16384) {
+                headerTooLarge = true
+                break
+            }
+            let contentLength = contentLengthOfRequest(current)
+            if (contentLength < 0) {
+                malformedLength = true
+                break
+            }
+            if (contentLength > 8192) {
+                payloadTooLarge = true
+                break
+            }
+            expectedTotal = headerBytes + contentLength
+            if (chunks.size >= expectedTotal) {
+                break
+            }
         }
         attempts += 1
     }
     if (chunks.size == 0) {
+        return
+    }
+    if (headerTooLarge) {
+        client.write(httpResponse("431 Request Header Fields Too Large", errorBody("header_too_large", "请求头过大")).toArray())
+        return
+    }
+    if (payloadTooLarge) {
+        client.write(httpResponse("413 Payload Too Large", errorBody("payload_too_large", "请求体过大")).toArray())
+        return
+    }
+    if (malformedLength) {
+        client.write(httpResponse("400 Bad Request", errorBody("bad_request", "请求格式不正确")).toArray())
         return
     }
     let request = String.fromUtf8(chunks.toArray())
@@ -746,13 +1443,14 @@ main() {
     }
     let port = UInt16(portNumber)
     let dbPath = getVariable("CAMPUS_DB").getOrDefault({ => "cangjie_server/data/campus.db" })
+    let bindAddress = getVariable("CAMPUS_BIND").getOrDefault({ => "127.0.0.1" })
 
     let service = CampusService(dbPath)
     service.bootstrap()
 
-    let server = TcpServerSocket(bindAt: IPSocketAddress("0.0.0.0", port))
+    let server = TcpServerSocket(bindAt: IPSocketAddress(bindAddress, port))
     server.bind()
-    println("CAMPUS_SERVER_READY http://127.0.0.1:" + port.toString())
+    println("CAMPUS_SERVER_READY http://127.0.0.1:" + port.toString() + " (bind " + bindAddress + ")")
     while (true) {
         let client = server.accept()
         try {

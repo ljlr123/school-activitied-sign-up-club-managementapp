@@ -65,7 +65,7 @@ if (-not $libDir) {
     exit 1
 }
 
-& $cjc $source -o $exe -L $libDir -l winsqlite3
+& $cjc $source -o $exe -L $libDir -l winsqlite3 -l bcrypt
 $code = $LASTEXITCODE
 if ($code -eq 0) {
     Write-Host '构建成功。仓颉 HTTP+SQL 服务可执行文件：cangjie_server\build\campus_server.exe'

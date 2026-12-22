@@ -1,6 +1,6 @@
 # 校园活动与社团管理平台
 
-**可运行 MVP：HarmonyOS Stage App（ArkTS/ArkUI）+ 仓颉 HTTP + SQL 服务（SQLite）。**
+**可运行 MVP：HarmonyOS Stage App（ArkTS/ArkUI）+ 仓颉 HTTP + SQL 服务（SQLite）+ 账号认证与会话授权。**
 
 > `项目计划/` 里的开题/中期 PPT 和旧 README 是最初的规划材料。其中“30 个后台接口”“50 人并发抢名额已通过”“已经接入云数据库”等**不是当前成果**。本仓库的真实结果以本文件和 `docs/VERIFICATION.md` 为准。
 
@@ -8,64 +8,67 @@
 
 ```text
 HarmonyOS App（ArkTS/ArkUI）
-  学生首页 / 详情 / 我的报名 / 负责人工作台 / 发布 / 名单
-        │  CampusStore.ets：@kit.NetworkKit HTTP JSON 客户端
+  登录 / 学生注册 / 管理员控制台 / 活动 / 报名 / 工作台
+        │  CampusStore.ets：@kit.NetworkKit HTTP JSON + Bearer 会话
+        │  @kit.AssetStoreKit：只保存会话令牌
         ▼  hdc rport tcp:18080 tcp:18080（模拟器→主机）
 仓颉 1.0.5 服务（cangjie_server/src/main.cj）
-  TCP + HTTP/1.1 子集 → 规则 → BEGIN IMMEDIATE 事务
-        │  C FFI
+  认证 / 授权 / 规则 / HTTP → SQLite（BEGIN IMMEDIATE 事务）
+        │  C FFI：winsqlite3.dll；Windows CNG bcrypt.dll（PBKDF2/HMAC/SHA-256/随机数）
         ▼
-winsqlite3.dll → cangjie_server/data/campus.db
+cangjie_server/data/campus.db
 ```
 
-App 已不再使用 preferences 保存业务数据，`CampusStore.ets` 同步 getter 读取的是最近一次 HTTP 快照的内存副本；`CampusModels.ts` 只剩类型和活动阶段展示函数，不是业务规则来源。**报名、取消、发布、名单、名额计算的全部权威逻辑在仓颉 + SQLite 中。**
+账号密码必须经过服务端验证；业务接口只从 Bearer 令牌识别用户，不再接受 `userId` 参数，也不再有本地无密码一键登录。业务数据与登录会话都在 SQLite。
 
 ## 现在能做什么
 
-- **学生**：选择王同学 → 从服务加载活动广场 → 详情 → 报名 → 我的报名 → 截止前取消 → 重新报名；名额和状态向服务刷新。
-- **负责人**：选择李同学 → 从服务加载社团工作台 → 发布活动 → 查看自己社团的报名名单；其他负责人不能看。
-- **SQL 持久化**：活动、种子报名、新发布活动、报名/取消状态保存在本机 SQLite 文件。关闭 App 后数据不丢。
-- **重置演示数据**：我的报名页或工作台底部可恢复为 3 个种子活动、32/24 条种子报名；会清除自定义活动与报名。
-- **仓颉服务**：直接由仓颉源码实现 HTTP、规则、事务和 SQLite 访问；不是 Node/Python 后端，也不依赖外部数据库服务。
-- **保留的规则 CLI**：`cangjie_core/` 里仍有上一阶段的纯内存 CLI，30 项检查通过；它是规则对照/教学材料，不是 App 的运行时依赖。
+- **学生**：用学号 + 密码登录；可注册新的学生账号；活动广场 → 详情 → 报名 → 我的报名 → 截止前取消 → 重新报名。
+- **负责人**：用学号/工号 + 密码登录；工作台 → 快速发布活动 → 查看本社团名单；不能查看其他社团名单。
+- **管理员**：`T0001` 登录后只看到管理员控制台，可重置演示数据并撤销所有会话；管理员不参与报名、发布或名单查看。
+- **会话**：登录成功签发随机 Bearer 令牌；App 用 Asset Store Kit 保存令牌，杀进程/重启 App 可以恢复登录。登出、过期（默认 7 天）、管理员重置后失效。
+- **安全基础**：密码 PBKDF2-HMAC-SHA256（600,000 次迭代、每用户随机盐）哈希；令牌只存 SHA-256 哈希；5 次连续密码错误锁定 15 分钟；审计事件不保存密码或令牌。
+- **重置演示数据**：只有管理员能重置；清空学生注册、活动、报名、凭据和会话后恢复 3 个种子活动、32/24 条种子报名及种子账号初始密码。
 
-截图（均为 HTTP 联调后在模拟器上实际画面）：[登录页](docs/screenshots/01-login.png) · [负责人工作台](docs/screenshots/02-leader-workbench.png) · [报名名单](docs/screenshots/03-roster.png) · [学生活动广场](docs/screenshots/04-student-home.png) · [报名成功后的详情](docs/screenshots/05-signed-detail.png) · [发布后的工作台](docs/screenshots/06-leader-after-publish.png) · [发布表单](docs/screenshots/07-publish-form.png) · [新活动进入学生端](docs/screenshots/08-new-activity-student-home.png) · [新活动报名成功](docs/screenshots/09-new-activity-signed.png) · [新活动名单](docs/screenshots/10-new-activity-roster.png) · [取消报名](docs/screenshots/11-cancelled.png) · [重置后的登录页](docs/screenshots/12-login-reset.png)。
+截图（登录、注册、管理员与本轮重置页为当前认证版；其余业务页沿用未改动的上一轮 HTTP 联调画面）：[账号登录](docs/screenshots/01-login.png) · [负责人工作台](docs/screenshots/02-leader-workbench.png) · [报名名单](docs/screenshots/03-roster.png) · [学生活动广场](docs/screenshots/04-student-home.png) · [报名成功后的详情](docs/screenshots/05-signed-detail.png) · [发布后的工作台](docs/screenshots/06-leader-after-publish.png) · [发布表单](docs/screenshots/07-publish-form.png) · [新活动进入学生端](docs/screenshots/08-new-activity-student-home.png) · [新活动报名成功](docs/screenshots/09-new-activity-signed.png) · [新活动名单](docs/screenshots/10-new-activity-roster.png) · [取消报名](docs/screenshots/11-cancelled.png) · [重置后的登录页](docs/screenshots/12-login-reset.png) · [学生注册](docs/screenshots/13-register.png) · [管理员控制台](docs/screenshots/14-admin-console.png)。
 
-## 现场演示账号
+## 演示账号
 
-| 账号 | 角色 | 进入后看到 |
+登录标识使用 `users.student_id` 字段。初始密码默认 `Campus@2026`，可以在首次建库/重置前用 `CAMPUS_SEED_PASSWORD` 覆盖。
+
+| 登录标识 | 身份 | 说明 |
 | --- | --- | --- |
-| 王同学（学号 `20241001`） | 学生 | 活动广场、我的报名 |
-| 李同学（学号 `20241002`） | 社团负责人（星火计算机协会） | 社团工作台、发布活动、本社团名单 |
+| `20241001` | 王同学 · 学生 | 学生活动广场、我的报名 |
+| `20241002` | 李同学 · 星火计算机协会负责人 | 社团工作台、发布、本社团名单 |
+| `20241003` / `20241004` | 周同学 / 赵同学 · 其他社团负责人 | 用来验证只能看本社团名单 |
+| `T0001` | 张老师 · 管理员 | 只有重置演示数据 |
 
-右上角“切换账号”可以往返两个角色。这是演示账号选择，无密码、无 Token，不是真实登录认证。App 重启后会回到登录页；重新选择账号后从服务读回数据。
+`seed_student_0..31` 是名单填充数据，没有登录凭据。学生也可以从登录页点“注册学生账号”创建自己的学生账号（学号唯一、密码至少 10 个字符），注册成功后自动登录。没有找回密码/修改密码/管理员创建账号功能。
 
 ## 怎么运行
 
-本机已验证 DevEco CLI 1.3.1、HarmonyOS Command Line Tools 26.0.1.450、JDK 21（CLT 自带）、Cangjie 1.0.5 和模拟器镜像，详情见 [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)。
+本机已验证 DevEco CLI 1.3.1、HarmonyOS Command Line Tools 26.0.1.450、JDK 21（CLT 自带）、Cangjie 1.0.5 和模拟器镜像。详见 [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)。
 
 ```powershell
-# 从仓库根目录执行。先开一个终端启动后端；Ctrl+C 停止
+# 从仓库根目录执行。终端 A：启动后端；Ctrl+C 停止
 powershell -ExecutionPolicy Bypass -File .\scripts\run-server.ps1
 
-# 再开一个终端（若模拟器还没启动）
+# 终端 B：若模拟器还没启动
 devecocli.cmd emulator start CampusPhone
 powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1:5555
 ```
 
-- `run-server.ps1` 会先编译 `cangjie_server/src/main.cj`，再在 `127.0.0.1:18080` 提供 HTTP 服务；数据库默认是 `cangjie_server/data/campus.db`。
-- `run-server.ps1` 是**前台常驻进程**：启动后会停在原终端等待请求，不返回是正常状态，按 Ctrl+C 才停止。若该端口已有健康的本服务，再次运行脚本会直接提示“已经在运行”并退出，不会重复起一份。
-- `run-app.ps1` 会自动构建、安装、启动，并尝试执行 `hdc rport tcp:18080 tcp:18080`；它也会提示服务是否在线。
+- `run-server.ps1` 会先编译 `cangjie_server/src/main.cj`，再在 `127.0.0.1:18080` 提供 HTTP 服务；默认数据库 `cangjie_server/data/campus.db`。它链接 `winsqlite3.lib` 和 `bcrypt.lib`。
+- `run-server.ps1` 是**前台常驻进程**：启动后会停在原终端等待请求，不返回是正常状态，按 Ctrl+C 才停止。若该端口已有健康的本服务，再次运行会直接提示“已经在运行”并退出，不会重复起一份。
+- `run-app.ps1` 会自动构建、安装、启动，并尝试设置 `hdc rport tcp:18080 tcp:18080`、检查服务健康。
 - 如果自动端口映射没成功，手动执行（hdc 在 Command Line Tools 的 `sdk\default\openharmony\toolchains\hdc.exe`）：
   `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080`
-- 模拟器能打开 App 但登录报“连接服务失败”时，先确认终端 A 的服务在运行，再确认上面的反向端口映射存在。
-- 需要停止模拟器时用 `devecocli.cmd emulator stop CampusPhone`。
+- 服务默认只绑定 `127.0.0.1`；`CAMPUS_BIND` 可显式覆盖（例如 `0.0.0.0`，仅本地可信网络演示时使用，当前没有 TLS）。
 
-单独编译后端、运行测试：
+运行测试 / 静态检查：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
-node --test tests/http-api.test.mjs
+node --test tests/http-api.test.mjs tests/auth-security.test.mjs
 node --test tests/campus-models.test.mjs
 node scripts/verify-static.mjs
 
@@ -73,36 +76,41 @@ node scripts/verify-static.mjs
 powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 ```
 
-SQLite 文件首次启动自动建表并写种子。当前数据库可以由 `POST /api/reset` 或 App 的“重置演示数据”恢复；`cangjie_server/data/*.db*` 与构建产物已 gitignore。
+## 身份与安全设计
+
+- 代码在 `cangjie_server/src/main.cj`，表为 `auth_credentials`、`auth_sessions`、`auth_events`。`credential` 保存盐、哈希、迭代数和锁定状态；`auth_sessions` 只保存 `token_hash`（SHA-256）、签发/过期/撤销时间。
+- 浏览器/native App 发 `Authorization: Bearer <token>`；缺失、格式不对、过期、撤销都返回 401 `session_invalid`。业务授权仍检查数据库角色与社团归属。
+- 旧的无密码 `POST /api/login?userId=...` 已移除：该路径返回 404；所有业务接口忽略/不再读取 `userId`。请求者不能通过传别人 ID 冒充身份。
+- `POST /api/auth/register`、`login` 用 `application/x-www-form-urlencoded` 请求体传密码，不出现在 URL；密码规则 10–128 个字符、不得等于学号。学号 5–20 位数字且唯一。
+- 登录失败（含不存在的学号）统一返回“账号或密码不正确”；连续 5 次失败锁定 15 分钟。`CAMPUS_SESSION_TTL_HOURS` 可调会话时长（默认 168 小时）。
+- App 使用 `@kit.AssetStoreKit` 的独立别名保存令牌，仅存 token、不同步；不保存密码，不使用 preferences。`logout`、401 或管理员重置后会移除本地令牌。
+- `GET /api/health` 和两个认证入口公开；`GET /api/snapshot`、报名/取消/发布/名单/登出都需要认证；`POST /api/reset` 仅管理员。响应不再带通配 CORS，默认只监听本机。
+
+接口细节见 [cangjie_server/README.md](cangjie_server/README.md)，实际验证见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
 ## 验证情况
 
-- `node --test tests/http-api.test.mjs`：**11 项通过，0 失败**。
+- `node --test tests/http-api.test.mjs tests/auth-security.test.mjs`：**18 项通过，0 失败**（业务回归 11 项 + 身份安全 7 项）。
 - `node --test tests/campus-models.test.mjs`：**2 项通过，0 失败**。
-- `node scripts/verify-static.mjs`：**51 项检查通过**。
-- `cjc` 1.0.5 编译服务成功，链接 `winsqlite3.lib`；`devecocli build` 输出 `BUILD SUCCESSFUL`。
-- `devecocli` 安装并启动 `com.example.campushub` 成功；在 1280×2832 的 HarmonyOS 7 模拟器上做过真实 HTTP 联调：
-  1. 王同学登录 → 程序设计大赛报名（18→17，有效报名 32→33）→ 取消（回到 18 / 32）；直接查询服务端 `/api/snapshot` 与 App 显示一致。
-  2. 重新安装 App → 回到登录页（会话不持久化）；服务端仍保留取消记录。
-  3. 李同学登录、查看 32 人名单；发布“校园夜跑 / 东操场 / 20”；学生端看到 4 个活动并报名（剩余 20→19）；负责人端新活动名单出现王同学。
-  4. App 内点“重置演示数据”→ 服务端恢复 3 个种子活动；再登录王同学看到 3 个活动、名额 18 / 6 / 40。
-- 详细结果、修过的问题和没有验证的内容：[docs/VERIFICATION.md](docs/VERIFICATION.md)。
-- 现场讲解和答辩口径：[docs/DEMO.md](docs/DEMO.md)；接口、表结构和 SQL 事务说明：[cangjie_server/README.md](cangjie_server/README.md)。
+- `node scripts/verify-static.mjs`：**59 项检查通过**。
+- `cjc` 1.0.5 编译服务成功：链接 `winsqlite3.lib` 与 `bcrypt.lib`；`devecocli build` 输出 `BUILD SUCCESSFUL`。
+- 模拟器上实际验证：学生注册并用新账号登录、报名、强停后重启经 Asset Store Kit 自动恢复登录、401 后回登录页并清除令牌、管理员登录并重置。
+- 旧数据库迁移验证：给已有的业务数据库补建认证表/凭据后，原活动和报名保留，种子账号可登录。
+- 更详细的命令结果、端到端步骤、修复的问题和未验证内容见 [docs/VERIFICATION.md](docs/VERIFICATION.md)；演示口径见 [docs/DEMO.md](docs/DEMO.md)。
 
-## 当前实现的边界
+## 当前边界
 
-**已实现**：HarmonyOS Stage 模型、ArkTS/ArkUI 页面、HTTP 快照式客户端、仓颉 HTTP + SQLite 后端、报名/取消/发布/名单规则、SQL 事务、有效报名部分唯一索引、演示数据重置、本地集成测试与模拟器联调。
+**已实现**：HarmonyOS Stage App、账号密码登录、学生自助注册、PBKDF2 密码哈希、随机会话令牌、Bearer 认证、角色/社团授权、登录失败锁定、审计事件、Asset Store Kit 令牌保存与会话恢复、管理员重置、SQLite 事务与部分唯一索引、HTTP 集成测试与模拟器联调。
 
-**没有实现**：
+**没有实现 / 不能宣称**：
 
-- 没有云服务器、PostgreSQL/GaussDB、HTTPS/TLS、真实登录、密码、Token、限流或审计；
-- 没有多线程/多进程服务、连接池、幂等键、数据库迁移、备份和监控；
-- 测试里的“容量 1 的活动同时发 20 个 HTTP 报名请求，恰好 1 个成功”是**本机单进程顺序处理**的回归测试，不是压测，更不是“50 人并发通过”或云数据库集群的保证；
-- App 没有离线缓存；服务停止后无法报名/读数据，只显示连接失败提示；App 重启后登录态不保留（需要重新选账号）；
-- 没有管理员后台、消息、统计、签到（`checkedIn` 始终 false）、名单筛选/导出、活动搜索筛选、上传、上架材料；
-- 没有真机签名/安装验证；目前只在模拟器验证过 unsigned HAP。
-
-这些边界背后的取舍：先把“App → 仓颉 HTTP → SQLite → 页面刷新”的闭环做实并保留可复现证据；不要把课程规划里的目标写成现有能力。
+- 没有 HTTPS/TLS、云部署、PostgreSQL/GaussDB、多实例、连接池、数据库迁移工具、备份、监控、限流中间件或生产级审计；
+- 服务仍是单线程顺序处理。集成测试中的“容量 1 的活动同时发 20 个 HTTP 请求恰好 1 个成功”是本机回归测试，不是 50 人压测或生产级并发保证；
+- 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、管理员用户管理后台；
+- 管理员只有“重置演示数据”，不能建号、禁用账号、看名单、发布或报名；
+- 没有离线缓存；服务不可用时登录/恢复会失败并提示。Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；如果在当前 unsigned 调试包或改签名后 ASSET 不可用，应用仍可登录但只能保持内存会话（本次模拟器已验证当前构建可用）；
+- 没有消息、统计、签到（`checkedIn` 始终 false）、名单筛选/导出、活动搜索筛选、上传、上架材料；
+- 没有真机签名/安装验证；只在模拟器验证过 unsigned HAP。
 
 ## 代码结构
 
@@ -111,30 +119,30 @@ app/
   AppScope/                                 应用级配置、图标、名称
   entry/src/main/ets/
     domain/CampusModels.ts                   接口类型 + 活动阶段展示函数（非业务规则源）
-    store/CampusStore.ets                    @kit.NetworkKit HTTP 客户端 + 最近快照
-    pages/Index.ets                          登录/广场/详情/我的报名/工作台/发布/名单
-    entryability/EntryAbility.ets           启动并载入首页
+    store/CampusStore.ets                    HTTP + Bearer + Asset Store Kit 会话
+    pages/Index.ets                          登录/注册/管理员/广场/详情/我的报名/工作台/发布/名单
+    entryability/EntryAbility.ets           启动并载入首页（init 中尝试恢复令牌）
   entry/src/main/module.json5               请求 ohos.permission.INTERNET
-  entry/src/main/resources/                 页面注册、文案、图标、启动背景
 cangjie_server/
-  src/main.cj                               仓颉 HTTP + 规则 + SQLite（单文件）
-  README.md                                 接口、数据模型、事务和边界
+  src/main.cj                               仓颉 HTTP + 认证/授权 + 规则 + SQLite + CNG FFI（单文件）
+  README.md                                 接口、会话、哈希、SQL 和边界
   data/                                     运行时的 campus.db（gitignore）
   build/                                    编译后的可执行文件（gitignore）
 cangjie_core/
   src/main.cj / README.md                   保留的纯内存规则 CLI 对照
 docs/
   DEMO.md                                   演示顺序与答辩口径
-  ENVIRONMENT.md                            工具链、winsqlite3、运行命令
+  ENVIRONMENT.md                            工具链、winsqlite3/bcrypt、运行命令
   VERIFICATION.md                           验证结果、修复、未验证项
-  screenshots/                              最终 HTTP 联调截图
+  screenshots/                              最终截图
 scripts/
   build-app.ps1 / run-app.ps1               DevEco CLI 构建、端口映射、安装启动
   build-server.ps1 / run-server.ps1         仓颉服务编译与启动
   run-cangjie.ps1                           旧纯内存 CLI 编译运行
   verify-static.mjs                         不依赖 SDK 的结构检查
 tests/
-  http-api.test.mjs                         HTTP + SQL 集成测试
+  http-api.test.mjs                         认证后的 HTTP + SQL 业务回归
+  auth-security.test.mjs                    密码/会话/授权/注册/迁移安全集成测试
   campus-models.test.mjs                    App 展示用阶段标签边界测试
 deliverables/
   campus-mvp-source.zip                     源码与文档压缩包
@@ -146,6 +154,6 @@ deliverables/
 
 ## 可以怎样接着做
 
-1. 把演示身份换成真实账号、会话/Token 与权限校验；服务只监听本机转发，不能直接当公网后端。
-2. 为多实例部署改用 PostgreSQL/云数据库，并补幂等键、迁移、连接池、HTTPS 和监控；用真实并发压测代替本地 20 请求回归。
-3. App 增加断网提示、离线只读缓存和刷新；补消息、统计、管理员、签到、导出等未做功能。
+1. 用 HTTPS/反向代理与真实证书、可信账号体系、MFA/验证码、密码找回和修改密码，完成从本地演示认证到可上线认证的跨越。
+2. 将 SQLite 换为 PostgreSQL/云数据库，补多实例、连接池、幂等键、迁移、备份、监控和真实并发压测。
+3. 给管理员补用户管理后台和细粒度权限；增加消息、统计、签到、导出、搜索和离线缓存。

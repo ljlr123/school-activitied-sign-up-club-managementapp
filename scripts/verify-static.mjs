@@ -55,6 +55,7 @@ const required = [
   'app/entry/src/main/resources/base/profile/main_pages.json',
   'tests/campus-models.test.mjs',
   'tests/http-api.test.mjs',
+  'tests/auth-security.test.mjs',
   'cangjie_core/src/main.cj',
   'cangjie_core/build/campus_core.exe',
   'cangjie_server/src/main.cj',
@@ -158,10 +159,17 @@ if (fs.existsSync(store)) {
   const text = readText(store);
   check(text.includes("from '@kit.NetworkKit'"), 'CampusStore 没有使用 NetworkKit HTTP');
   check(text.includes('http.createHttp'), 'CampusStore 没有创建 HTTP 请求');
-  check(text.includes('/api/login') && text.includes('/api/signup') && text.includes('/api/cancel'),
-    'CampusStore 没有接入登录、报名和取消接口');
+  check(text.includes('/api/auth/login') && text.includes('/api/auth/register') &&
+    text.includes('/api/auth/logout') && text.includes('/api/snapshot'),
+    'CampusStore 没有接入登录、注册、登出与快照接口');
+  check(text.includes('/api/signup') && text.includes('/api/cancel'),
+    'CampusStore 没有接入报名和取消接口');
   check(text.includes('/api/publish') && text.includes('/api/roster') && text.includes('/api/reset'),
     'CampusStore 没有接入发布、名单和重置接口');
+  check(text.includes("from '@kit.AssetStoreKit'") && text.includes('asset.query') && text.includes('asset.add'),
+    'CampusStore 没有通过 Asset Store Kit 保存会话令牌');
+  check(text.includes('Bearer ') && text.includes('Authorization') && !text.includes('userId='),
+    'CampusStore 没有使用 Bearer 身份且仍传来 userId');
   check(!text.includes('getPreferences') && !text.includes('preferences.'),
     'CampusStore 仍在直接使用本地 preferences');
 }
@@ -176,6 +184,14 @@ if (fs.existsSync(serverSource)) {
   check(text.includes('BEGIN IMMEDIATE') && text.includes('ROLLBACK') && text.includes('COMMIT'),
     '仓颉服务没有使用 SQL 事务');
   check(text.includes('uq_signup_active'), '仓颉服务缺少有效报名的部分唯一索引');
+  check(text.includes('BCryptDeriveKeyPBKDF2') && text.includes('BCryptGenRandom'),
+    '仓颉服务没有使用 CNG 哈希与随机数');
+  check(text.includes('auth_credentials') && text.includes('auth_sessions') && text.includes('token_hash'),
+    '仓颉服务没有账号凭据与会话表');
+  check(text.includes('bearerTokenFromRequest') && text.includes('authenticateToken'),
+    '仓颉服务没有统一 Bearer 认证入口');
+  check(!text.includes('func login(userId'),
+    '仓颉服务仍保留无密码的旧 userId 登录方法');
 }
 
 if (problems.length === 0) {

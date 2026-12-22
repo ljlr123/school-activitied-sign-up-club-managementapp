@@ -118,13 +118,31 @@ struct Index {
   @State formLocation: string = '';
   @State formCapacity: string = '20';
   @State formSummary: string = '';
+  @State loginStudentId: string = '';
+  @State loginPassword: string = '';
+  @State registerStudentId: string = '';
+  @State registerName: string = '';
+  @State registerCollege: string = '';
+  @State registerPassword: string = '';
+  @State registerPasswordConfirm: string = '';
+  @State authBusy: boolean = false;
   private timerId: number = -1;
 
   aboutToAppear(): void {
     this.nowMs = Date.now();
     this.syncUser();
     this.refreshAll();
-    this.page = this.currentUserId.length > 0 ? 'home' : 'login';
+    if (this.currentUserId.length === 0) {
+      this.page = 'login';
+    } else if (this.currentRole === 'admin') {
+      this.page = 'admin';
+    } else {
+      this.page = 'home';
+    }
+    const notice = campusStore.consumeNotice();
+    if (notice.length > 0) {
+      this.showFeedback(notice, true);
+    }
     this.timerId = setInterval(() => {
       this.nowMs = Date.now();
     }, 30000);
@@ -157,6 +175,10 @@ struct Index {
         this.PublishView()
       } else if (this.page === 'roster') {
         this.RosterView()
+      } else if (this.page === 'register') {
+        this.RegisterView()
+      } else if (this.page === 'admin') {
+        this.AdminHomeView()
       }
     }
     .width('100%')
@@ -210,22 +232,91 @@ struct Index {
     this.bannerIsError = isError;
   }
 
-  async enterAccount(userId: string): Promise<void> {
-    const result = await campusStore.login(userId);
-    if (!result.ok) {
-      this.showFeedback(result.message, true);
-      return;
-    }
+  private landAfterLogin(): void {
     this.banner = '';
     this.nowMs = Date.now();
     this.syncUser();
     this.refreshAll();
-    this.page = 'home';
+    this.page = this.currentRole === 'admin' ? 'admin' : 'home';
+  }
+
+  async submitLogin(): Promise<void> {
+    if (this.authBusy) {
+      return;
+    }
+    const studentId = this.loginStudentId.trim();
+    if (studentId.length === 0 || this.loginPassword.length === 0) {
+      this.showFeedback('请输入学号和密码', true);
+      return;
+    }
+    this.authBusy = true;
+    const result = await campusStore.login(studentId, this.loginPassword);
+    this.authBusy = false;
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.loginPassword = '';
+    this.landAfterLogin();
+  }
+
+  openRegister(): void {
+    this.banner = '';
+    this.registerStudentId = '';
+    this.registerName = '';
+    this.registerCollege = '';
+    this.registerPassword = '';
+    this.registerPasswordConfirm = '';
+    this.page = 'register';
+  }
+
+  backToLogin(): void {
+    this.banner = '';
+    this.registerPassword = '';
+    this.registerPasswordConfirm = '';
+    this.page = 'login';
+  }
+
+  async submitRegister(): Promise<void> {
+    if (this.authBusy) {
+      return;
+    }
+    if (this.registerPassword !== this.registerPasswordConfirm) {
+      this.showFeedback('两次输入的密码不一致', true);
+      return;
+    }
+    this.authBusy = true;
+    const result = await campusStore.registerStudent(this.registerStudentId, this.registerName,
+      this.registerCollege, this.registerPassword);
+    this.authBusy = false;
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.registerStudentId = '';
+    this.registerName = '';
+    this.registerCollege = '';
+    this.registerPassword = '';
+    this.registerPasswordConfirm = '';
+    this.landAfterLogin();
+  }
+
+  handleSessionInvalid(): void {
+    const notice = campusStore.consumeNotice();
+    this.banner = '';
+    this.selectedActivityId = '';
+    this.roster = [];
+    this.syncUser();
+    this.refreshAll();
+    this.page = 'login';
+    this.showFeedback(notice.length > 0 ? notice : '登录已失效，请重新登录', true);
   }
 
   async switchAccount(): Promise<void> {
     await campusStore.logout();
     this.banner = '';
+    this.loginStudentId = '';
+    this.loginPassword = '';
     this.selectedActivityId = '';
     this.roster = [];
     this.syncUser();
@@ -259,6 +350,10 @@ struct Index {
     this.banner = '';
     const result = await campusStore.fetchRoster(activityId);
     if (!result.ok) {
+      if (result.code === 'session_invalid') {
+        this.handleSessionInvalid();
+        return;
+      }
       this.showFeedback(result.message, true);
       return;
     }
@@ -279,6 +374,10 @@ struct Index {
 
   async handleSignup(): Promise<void> {
     const result = await campusStore.signUpCurrentUser(this.selectedActivityId);
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
     this.nowMs = Date.now();
     this.refreshAll();
     this.showFeedback(result.message, !result.ok);
@@ -286,6 +385,10 @@ struct Index {
 
   async handleCancel(): Promise<void> {
     const result = await campusStore.cancelCurrentUserSignup(this.selectedActivityId);
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
     this.nowMs = Date.now();
     this.refreshAll();
     this.showFeedback(result.message, !result.ok);
@@ -294,6 +397,10 @@ struct Index {
   async submitPublish(): Promise<void> {
     const capacity: number = Number(this.formCapacity.trim());
     const result = await campusStore.publishActivity(this.formTitle, this.formLocation, this.formSummary, capacity);
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
     if (!result.ok) {
       this.showFeedback(result.message, true);
       return;
@@ -312,6 +419,10 @@ struct Index {
   async resetDemo(): Promise<void> {
     const result = await campusStore.resetDemo();
     if (!result.ok) {
+      if (result.code === 'session_invalid') {
+        this.handleSessionInvalid();
+        return;
+      }
       this.showFeedback(result.message, true);
       return;
     }
@@ -621,7 +732,7 @@ struct Index {
           .alignItems(HorizontalAlign.Start)
           Column() {
             Text('02').fontSize(11).fontColor(COL_PRIMARY).fontWeight(FontWeight.Bold)
-            Text('一键报名').fontSize(12).fontColor(COL_TEXT).margin({ top: 4 })
+            Text('报名可取消').fontSize(12).fontColor(COL_TEXT).margin({ top: 4 })
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -641,26 +752,84 @@ struct Index {
 
         Column() {
           Row() {
-            Text('选择体验账号')
+            Text('账号登录')
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
               .fontColor(COL_TEXT)
             Blank()
-            Text('演示模式 · 无密码')
+            Text('密码由服务验证')
               .fontSize(11)
               .fontColor(COL_MUTED)
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          this.LoginAccountRow('u_wang', '王同学', '学生 · 计算机学院', '王', '#2457E6')
-          this.LoginAccountRow('u_li', '李同学', '负责人 · 星火计算机协会', '李', '#0D8F69')
-
-          Text('点击身份即可进入，右上角可随时切换账号。')
-            .fontSize(12)
-            .fontColor(COL_MUTED)
+          Text('学号 / 工号')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_BODY)
             .width('100%')
-            .margin({ top: 12 })
+            .margin({ top: 16 })
+          TextInput({ placeholder: '请输入学号或工号', text: this.loginStudentId })
+            .width('100%')
+            .height(48)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor('#F8FAFD')
+            .borderRadius(13)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.loginStudentId = value;
+            })
+
+          Text('密码')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_BODY)
+            .width('100%')
+            .margin({ top: 14 })
+          TextInput({ placeholder: '请输入密码', text: this.loginPassword })
+            .type(InputType.Password)
+            .width('100%')
+            .height(48)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor('#F8FAFD')
+            .borderRadius(13)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.loginPassword = value;
+            })
+            .onSubmit(() => {
+              this.submitLogin();
+            })
+
+          Button(this.authBusy ? '登录中…' : '登录')
+            .width('100%')
+            .height(50)
+            .backgroundColor(COL_PRIMARY)
+            .fontColor('#FFFFFF')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .margin({ top: 18 })
+            .enabled(!this.authBusy)
+            .onClick(() => {
+              this.submitLogin();
+            })
+
+          Text('还没有账号？注册学生账号')
+            .fontSize(13)
+            .fontColor(COL_PRIMARY)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .margin({ top: 14 })
+            .onClick(() => {
+              this.openRegister();
+            })
         }
         .width('100%')
         .padding(18)
@@ -669,7 +838,7 @@ struct Index {
         .border({ width: 1, color: COL_LINE })
         .margin({ top: 22 })
 
-        Text('数据由校园活动服务保存，仅用于课程演示。')
+        Text('演示账号与初始密码见 README。数据由校园活动服务保存。')
           .fontSize(11)
           .fontColor(COL_HINT)
           .textAlign(TextAlign.Center)
@@ -687,45 +856,235 @@ struct Index {
     .backgroundColor(COL_BG)
   }
 
-  @Builder LoginAccountRow(userId: string, name: string, meta: string, initial: string, tint: string) {
-    Row() {
-      Text(initial)
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor('#FFFFFF')
-        .width(44)
-        .height(44)
-        .textAlign(TextAlign.Center)
-        .backgroundColor(tint)
-        .borderRadius(14)
-      Column() {
-        Text(name)
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
+  @Builder RegisterView() {
+    Column() {
+      Row() {
+        Text('‹')
+          .fontSize(30)
           .fontColor(COL_TEXT)
-        Text(meta)
-          .fontSize(12)
-          .fontColor(COL_MUTED)
-          .margin({ top: 3 })
+          .width(36)
+          .height(36)
+          .textAlign(TextAlign.Center)
+          .onClick(() => {
+            this.backToLogin();
+          })
+        Text('注册学生账号')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_TEXT)
+        Blank()
       }
-      .alignItems(HorizontalAlign.Start)
-      .margin({ left: 12 })
-      .layoutWeight(1)
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 10, bottom: 2 })
+      .alignItems(VerticalAlign.Center)
 
-      Text('进入 →')
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(tint)
+      Scroll() {
+        Column() {
+          Text('创建学生账号')
+            .fontSize(28)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(COL_TEXT)
+            .width('100%')
+          Text('注册成功会自动登录。学号将作为登录账号，每个学号只能注册一次。')
+            .fontSize(13)
+            .lineHeight(20)
+            .fontColor(COL_MUTED)
+            .width('100%')
+            .margin({ top: 10 })
+
+          Text('学号')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 22 })
+          TextInput({ placeholder: '5 至 20 位数字', text: this.registerStudentId })
+            .width('100%')
+            .height(50)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor(COL_CARD)
+            .borderRadius(14)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.registerStudentId = value;
+            })
+
+          Text('姓名')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 18 })
+          TextInput({ placeholder: '请输入姓名', text: this.registerName })
+            .width('100%')
+            .height(50)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor(COL_CARD)
+            .borderRadius(14)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.registerName = value;
+            })
+
+          Text('学院')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 18 })
+          TextInput({ placeholder: '例如：计算机学院', text: this.registerCollege })
+            .width('100%')
+            .height(50)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor(COL_CARD)
+            .borderRadius(14)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.registerCollege = value;
+            })
+
+          Text('密码（至少 10 个字符）')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 18 })
+          TextInput({ placeholder: '请输入密码', text: this.registerPassword })
+            .type(InputType.Password)
+            .width('100%')
+            .height(50)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor(COL_CARD)
+            .borderRadius(14)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.registerPassword = value;
+            })
+
+          Text('确认密码')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 18 })
+          TextInput({ placeholder: '请再次输入密码', text: this.registerPasswordConfirm })
+            .type(InputType.Password)
+            .width('100%')
+            .height(50)
+            .fontSize(15)
+            .fontColor(COL_TEXT)
+            .backgroundColor(COL_CARD)
+            .borderRadius(14)
+            .border({ width: 1, color: COL_LINE })
+            .padding({ left: 14, right: 14 })
+            .margin({ top: 8 })
+            .onChange((value: string) => {
+              this.registerPasswordConfirm = value;
+            })
+            .onSubmit(() => {
+              this.submitRegister();
+            })
+
+          Button(this.authBusy ? '注册中…' : '注册并登录')
+            .width('100%')
+            .height(52)
+            .backgroundColor(COL_PRIMARY)
+            .fontColor('#FFFFFF')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .margin({ top: 24, bottom: 24 })
+            .enabled(!this.authBusy)
+            .onClick(() => {
+              this.submitRegister();
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 6, bottom: 24 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+      .align(Alignment.TopStart)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .margin({ top: 10 })
-    .backgroundColor('#F8FAFD')
-    .borderRadius(16)
-    .alignItems(VerticalAlign.Center)
-    .onClick(() => {
-      this.enterAccount(userId);
-    })
+    .layoutWeight(1)
+  }
+
+  @Builder AdminHomeView() {
+    Column() {
+      this.TopBrandRow()
+      Scroll() {
+        Column() {
+          Text('管理员控制台')
+            .fontSize(30)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(COL_TEXT)
+            .width('100%')
+          Text(this.currentName + ' · ' + this.currentCollege)
+            .fontSize(13)
+            .fontColor(COL_MUTED)
+            .width('100%')
+            .margin({ top: 12 })
+
+          Column() {
+            Text('演示数据管理')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COL_TEXT)
+              .width('100%')
+            Text('重置会清空学生注册、活动、报名以及登录会话，然后恢复为 3 个种子活动和初始演示账号。')
+              .fontSize(14)
+              .lineHeight(22)
+              .fontColor(COL_BODY)
+              .width('100%')
+              .margin({ top: 10 })
+            Button('重置演示数据')
+              .width('100%')
+              .height(50)
+              .backgroundColor('#B42318')
+              .fontColor('#FFFFFF')
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .margin({ top: 20 })
+              .onClick(() => {
+                this.resetDemo();
+              })
+          }
+          .width('100%')
+          .padding(18)
+          .backgroundColor(COL_CARD)
+          .borderRadius(20)
+          .border({ width: 1, color: COL_LINE })
+          .margin({ top: 24 })
+
+          Text('管理员只负责演示数据管理，不参与学生报名或社团发布。')
+            .fontSize(12)
+            .fontColor(COL_HINT)
+            .width('100%')
+            .margin({ top: 16 })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 20, bottom: 24 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+      .align(Alignment.TopStart)
+    }
+    .width('100%')
+    .layoutWeight(1)
   }
 
   @Builder StudentHomeView() {
@@ -1088,14 +1447,6 @@ struct Index {
             }, (signup: Signup) => signup.id + '_' + this.revision.toString())
           }
 
-          Text('重置演示数据')
-            .fontSize(12)
-            .fontColor(COL_MUTED)
-            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .margin({ top: 24 })
-            .onClick(() => {
-              this.resetDemo();
-            })
         }
         .width('100%')
         .padding({ left: 20, right: 20, bottom: 24 })
@@ -1480,14 +1831,6 @@ struct Index {
             }, (item: Activity) => item.id + '_' + this.revision.toString())
           }
 
-          Text('重置演示数据')
-            .fontSize(12)
-            .fontColor(COL_MUTED)
-            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .margin({ top: 24 })
-            .onClick(() => {
-              this.resetDemo();
-            })
         }
         .width('100%')
         .padding({ left: 20, right: 20, bottom: 24 })

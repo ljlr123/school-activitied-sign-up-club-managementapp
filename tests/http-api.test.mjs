@@ -21,6 +21,7 @@ let server = null;
 let serverOut = '';
 let serverErr = '';
 let dbHandle = null;
+let activeToken = '';
 
 function startServer() {
   return new Promise((resolve, reject) => {
@@ -30,6 +31,7 @@ function startServer() {
         ...process.env,
         CAMPUS_PORT: String(port),
         CAMPUS_DB: dbPath,
+        CAMPUS_SEED_PASSWORD: 'Campus@2026',
         PATH: 'C:\\Program Files (x86)\\Cangjie\\runtime\\lib\\windows_x86_64_cjnative;' + (process.env.PATH ?? '')
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -64,15 +66,26 @@ function stopServer() {
   });
 }
 
-async function api(route, options = {}) {
-  const response = await fetch(base + route, options);
+async function raw(route, { method = 'GET', token = activeToken, form = null } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  let body;
+  if (form) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    body = new URLSearchParams(form).toString();
+  }
+  const response = await fetch(base + route, { method, headers, body });
   const text = await response.text();
-  assert.equal(response.status, 200, `HTTP ${response.status} for ${route}: ${text}`);
   try {
-    return JSON.parse(text);
+    return { status: response.status, data: JSON.parse(text) };
   } catch (error) {
     assert.fail(`Invalid JSON for ${route}: ${text}`);
   }
+}
+
+async function api(route, options = {}) {
+  const result = await raw(route, options);
+  return result.data;
 }
 
 function post(route) {
@@ -87,10 +100,21 @@ function params(values) {
   return new URLSearchParams(values).toString();
 }
 
-async function login(userId) {
-  const data = await post('/api/login?' + params({ userId }));
-  assert.equal(data.ok, true, data.message);
-  return data.snapshot;
+const STUDENT_ID_BY_USER = {
+  u_wang: '20241001',
+  u_li: '20241002',
+  u_zhou: '20241003',
+  u_zhao: '20241004',
+  u_admin: 'T0001'
+};
+
+async function login(account = 'u_wang', password = 'Campus@2026') {
+  const studentId = STUDENT_ID_BY_USER[account] ?? account;
+  const result = await raw('/api/auth/login', { method: 'POST', token: '', form: { studentId, password } });
+  assert.equal(result.status, 200, result.data.message);
+  assert.equal(result.data.ok, true, result.data.message);
+  activeToken = result.data.token;
+  return result.data.snapshot;
 }
 
 function activityByTitle(snapshot, title) {
@@ -114,8 +138,10 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  await login('u_admin');
   const data = await post('/api/reset');
   assert.equal(data.ok, true, data.message);
+  activeToken = '';
 });
 
 test('health reports a SQLite-backed Cangjie service', async () => {
@@ -145,9 +171,11 @@ test('SQL seed returns the three activities with correct counts and ordering', a
   assert.equal(volunteer.activeSignupCount, 0);
   assert.equal(typeof program.signedByMe, 'boolean');
 
-  const missing = await post('/api/login?' + params({ userId: 'nobody' }));
-  assert.equal(missing.ok, false);
-  assert.equal(missing.code, 'user_missing');
+  const missing = await raw('/api/auth/login', {
+    method: 'POST', token: '', form: { studentId: '99999999', password: 'not a real password' }
+  });
+  assert.equal(missing.status, 401);
+  assert.equal(missing.data.code, 'invalid_credentials');
 });
 
 test('HTTP signup, duplicate rejection, cancellation, and re-signup use the same SQL row', async () => {
@@ -197,17 +225,15 @@ test('non-students and signup before the window are rejected without changing st
   const program = activityByTitle(snapshot, '程序设计大赛');
   const volunteer = activityByTitle(snapshot, '迎新志愿服务');
 
-  let result = await post('/api/signup?' + params({ userId: 'u_li', activityId: program.id }));
-  assert.equal(result.ok, false);
-  assert.equal(result.code, 'role_denied');
+  await login('u_li');
+  const denied = await raw('/api/signup?' + params({ activityId: program.id }), { method: 'POST' });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.data.code, 'role_denied');
 
-  result = await post('/api/signup?' + params({ userId: 'u_wang', activityId: volunteer.id }));
+  await login('u_wang');
+  let result = await post('/api/signup?' + params({ activityId: volunteer.id }));
   assert.equal(result.ok, false);
   assert.equal(result.code, 'not_started');
-
-  result = await post('/api/signup?' + params({ userId: 'not_a_user', activityId: program.id }));
-  assert.equal(result.ok, false);
-  assert.equal(result.code, 'user_missing');
 
   const after = await login('u_wang');
   assert.equal(activityByTitle(after, '程序设计大赛').remainingSeats, 18);
@@ -266,16 +292,19 @@ test('leader publish creates a SQL activity; students can sign up and the leader
   const signup = await post('/api/signup?' + params({ userId: 'u_wang', activityId: created.id }));
   assert.equal(signup.ok, true);
 
+  await login('u_li');
   let roster = await get('/api/roster?' + params({ userId: 'u_li', activityId: created.id }));
   assert.equal(roster.ok, true);
   assert.equal(roster.roster.length, 1);
   assert.equal(roster.roster[0].name, '王同学');
   assert.equal(roster.roster[0].studentId, '20241001');
 
+  await login('u_wang');
   roster = await get('/api/roster?' + params({ userId: 'u_wang', activityId: created.id }));
   assert.equal(roster.ok, false);
   assert.equal(roster.code, 'role_denied');
 
+  await login('u_zhou');
   roster = await get('/api/roster?' + params({ userId: 'u_zhou', activityId: created.id }));
   assert.equal(roster.ok, false);
   assert.equal(roster.code, 'role_denied');
@@ -288,6 +317,7 @@ test('publish validates role, text and integer capacity in SQL service', async (
   assert.equal(result.ok, false);
   assert.equal(result.code, 'role_denied');
 
+  await login('u_li');
   result = await post('/api/publish?' + params({ userId: 'u_li', title: '   ', location: '东操场', capacity: '5' }));
   assert.equal(result.code, 'title_empty');
   result = await post('/api/publish?' + params({ userId: 'u_li', title: '活动', location: '   ', capacity: '5' }));
@@ -302,17 +332,29 @@ test('publish validates role, text and integer capacity in SQL service', async (
 });
 
 test('a one-seat activity under concurrent HTTP signups succeeds exactly once', async () => {
+  await login('u_li');
   const publish = await post('/api/publish?' + params({ userId: 'u_li', title: 'Only One Seat', location: 'Test', capacity: '1' }));
   assert.equal(publish.ok, true);
   const created = publish.snapshot.activities[0];
 
-  const users = Array.from({ length: 20 }, (_, i) => `seed_student_${i}`);
-  const results = await Promise.all(users.map((userId) =>
-    post('/api/signup?' + params({ userId, activityId: created.id }))
+  const users = [];
+  for (let i = 0; i < 20; i++) {
+    const studentId = '202600' + String(i).padStart(2, '0');
+    const registered = await raw('/api/auth/register', {
+      method: 'POST', token: '', form: {
+        studentId, name: '并发同学' + i, college: '计算机学院', password: 'RacePass#2026'
+      }
+    });
+    assert.equal(registered.status, 201, JSON.stringify(registered.data));
+    assert.equal(registered.data.ok, true, registered.data.message);
+    users.push({ token: registered.data.token });
+  }
+  const results = await Promise.all(users.map((user) =>
+    raw('/api/signup?' + params({ activityId: created.id }), { method: 'POST', token: user.token })
   ));
-  assert.equal(results.filter((item) => item.ok).length, 1);
-  assert.equal(results.filter((item) => !item.ok).length, 19);
-  assert.ok(results.filter((item) => !item.ok).every((item) => item.code === 'full'));
+  assert.equal(results.filter((item) => item.data.ok).length, 1);
+  assert.equal(results.filter((item) => !item.data.ok).length, 19);
+  assert.ok(results.filter((item) => !item.data.ok).every((item) => item.data.code === 'full'));
 
   const snapshot = await login('u_wang');
   const after = activityByTitle(snapshot, 'Only One Seat');
@@ -339,9 +381,11 @@ test('the partial unique index prevents a second active signup for the same user
 });
 
 test('reset clears custom data and restores the seed', async () => {
+  await login('u_li');
   await post('/api/publish?' + params({ userId: 'u_li', title: 'Temporary', location: 'Nowhere', capacity: '3' }));
   let snapshot = await login('u_wang');
   assert.equal(snapshot.activities.length, 4);
+  await login('u_admin');
   const reset = await post('/api/reset');
   assert.equal(reset.ok, true);
   snapshot = await login('u_wang');

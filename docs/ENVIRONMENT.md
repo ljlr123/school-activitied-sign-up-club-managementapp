@@ -15,6 +15,7 @@
 | 仓颉 | 1.0.5 | 原本已安装于 `C:\Program Files (x86)\Cangjie`，`cjc.exe` 可用；没有依赖插件 |
 | SQLite | Windows 自带 `winsqlite3.dll`，3.43.2 | `C:\Windows\System32\winsqlite3.dll`；从 SDK 的 `winsqlite3.lib` 链接 |
 | Windows SDK 导入库 | `C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64\winsqlite3.lib` | 仅编译链接时使用；`build-server.ps1` 会自动在 Windows Kits 目录下找最新版本 |
+| Windows CNG | 系统 `bcrypt.dll`；SDK 的 `bcrypt.lib`（同一 `um\x64`） | 密码 PBKDF2-HMAC-SHA256、SHA-256、`BCryptGenRandom`；`build-server.ps1` 以 `-l bcrypt` 链接 |
 
 安装下载包：`D:\tools\deveco-installers\commandline-tools-windows-x64-26.0.1.450.zip`（3,329,804,551 字节）。本地计算 SHA-256 为
 `F06C201322DBFC8219EF845EE357CCFF7CDDA3C183B441CB1314AED42684697D`。
@@ -58,9 +59,11 @@ $hdc = 'D:\tools\deveco-clt-26.0.1.450\command-line-tools\sdk\default\openharmon
 
 `.ps1` 脚本均带 UTF-8 BOM。App 使用 `ohos.permission.INTERNET`；DevEco CLI 文档的 FAQ“Stage模型如何配置支持http明文传输”说明**无需额外明文配置**，所以只在新 `module.json5` 添加了 INTERNET 权限。
 
+认证演示种子账号：`20241001`（王同学，学生）、`20241002`（李同学，负责人）、`T0001`（张老师，管理员），初始密码默认 `Campus@2026`。要覆盖初始密码，在首次建库/重置前设置 `$env:CAMPUS_SEED_PASSWORD='你的演示密码'` 再运行服务；已存在的凭据不会被再次覆盖。
+
 ```powershell
-# 5. 自动化检查
-node --test tests/http-api.test.mjs
+# 5. 自动化检查（业务回归 + 身份安全）
+node --test tests/http-api.test.mjs tests/auth-security.test.mjs
 node --test tests/campus-models.test.mjs
 node scripts/verify-static.mjs
 powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
@@ -83,17 +86,17 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 
 ## 仓颉服务编译与运行细节
 
-- `scripts/build-server.ps1` 会寻找 `cjc.exe`、Windows Kits 下的 `um\x64\winsqlite3.lib`，然后执行 `cjc ... -L <libdir> -l winsqlite3`。
-- 运行时需要 `C:\Windows\System32\winsqlite3.dll`；运行脚本会把 Cangjie runtime 的 `lib\windows_x86_64_cjnative` 加入当前进程 PATH。
-- 默认数据库：`cangjie_server\data\campus.db`；可用环境变量 `CAMPUS_DB` 和 `CAMPUS_PORT` 覆盖，`run-server.ps1` 也支持 `-DbPath`、`-Port`。
+- `scripts/build-server.ps1` 会寻找 `cjc.exe`、Windows Kits 下的 `um\x64\winsqlite3.lib` / `bcrypt.lib`，然后执行 `cjc ... -L <libdir> -l winsqlite3 -l bcrypt`。
+- 运行时需要 `C:\Windows\System32\winsqlite3.dll` 和 `bcrypt.dll`；运行脚本会把 Cangjie runtime 的 `lib\windows_x86_64_cjnative` 加入当前进程 PATH。
+- 默认数据库：`cangjie_server\data\campus.db`；服务默认绑定 `127.0.0.1`。可用 `CAMPUS_DB`、`CAMPUS_PORT`、`CAMPUS_BIND`、`CAMPUS_SEED_PASSWORD`、`CAMPUS_SESSION_TTL_HOURS` 覆盖；`run-server.ps1` 也支持 `-DbPath`、`-Port`。
 - 数据库文件和 `cangjie_server\build\` 已加入 `.gitignore`。若服务正在运行，重新编译同路径 exe 可能因文件占用失败；先 Ctrl+C 停服务。
-- 第一次启动数据库为空时会建 4 张表并写入种子；不会覆盖已有数据。重置通过 `POST /api/reset` 或 App 内按钮。
+- 第一次启动数据库为空时会建业务 4 表 + 认证 3 表（`auth_credentials`/`auth_sessions`/`auth_events`）并写入种子和种子账号凭据；已有旧库会补建认证结构并为种子账号补凭据，不覆盖已有数据。重置通过管理员调用 `POST /api/reset` 或 App 管理员控制台。
 - SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务只面向本机/模拟器演示。
 
 ## 签名情况
 
 - 没有配置正式签名材料；`signature generate` 需要可用的华为签名设备/资格，当前模拟器流程不需要它。
-- `devecocli build` 会提示 `Will skip sign 'hos_hap'`，并产出 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`（约 0.3 MB）。
+- `devecocli build` 会提示 `Will skip sign 'hos_hap'`，并产出 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`（约 0.4 MB）。
 - `devecocli run --device 127.0.0.1:5555 --module entry` 已实际安装、启动成功。
 - **没有在真机验证 unsigned HAP 的安装**；真机需要签名和对应的调试/发布证书。
 
@@ -104,3 +107,5 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 - `.hvigor` / `oh_modules` / `build` 等为构建缓存，已加入 `.gitignore`。安装包和 CLT 在仓库外，不随仓库提交。
 - 若用 DevEco Studio GUI 打开，选择 `app` 目录；需要安装匹配的 HarmonyOS SDK。CLI 使用的 API 目标是 26.0.0。
 - 如果服务停止后 App 提示“连接服务失败，请确认服务已启动”，先执行 `scripts\run-server.ps1`，再检查 `hdc fport ls` 的反向映射。
+- 本机 unsigned 调试包上 Asset Store Kit（`@kit.AssetStoreKit`）实测可保存/读取会话令牌：强停 App 再启动可恢复登录；卸载/改签名可能使 ASSET 失效，此时应用回退为仅内存会话。不要把令牌改写进 preferences。
+- 输入自动化时 `devecocli ui text` 点击密码框会弹出软键盘；键盘可见时发送返回键才会收起键盘（否则可能退出 App），更稳妥的是在密码框提交（本次已加 Enter/onSubmit）。
