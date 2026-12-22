@@ -52,6 +52,7 @@
 
 ## 本轮修复过的问题
 
+- 重复运行 `scripts\run-server.ps1` 会像卡住：该脚本是前台常驻服务，本来就不会自行退出；另外旧脚本没检查同端口是否已有健康实例，Windows 下重复启动会留下第二个等待连接的服务。已增加启动前探测：端口已有健康的本服务时直接打印“已经在运行”并以 0 退出；首次启动时打印“窗口会保持前台常驻，这是正常状态”。已在本机实测这两种情况。
 - 测试用 Node `URLSearchParams` 发送中文空格时编码为 `+`，而服务最初只解码 `%XX`，导致“校园夜跑”标题带 `+`、空格标题无法判空。已在 query 表单解码中把 `+` 转为空格，并重跑全部 HTTP 测试通过。
 - 旧 `CampusRules.ts` 里还有一份纯内存的报名/发布规则，且 App 已完全不用它；已删除该文件和旧规则测试，改为只保留 `CampusModels.ts` 的类型与活动阶段展示函数，业务规则唯一来源是 `cangjie_server/src/main.cj`。
 - 异步 roster 改造：`CampusStore.fetchRoster` 经 HTTP 取名单；Index 的 `openRoster` 改为先 await 成功再进入名单页，失败时在同页显示服务端错误，不再用本地同步 getter。`refreshAll` 不再从本机重新计算名单/名额。

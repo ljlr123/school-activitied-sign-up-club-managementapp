@@ -22,6 +22,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 
 也可以用环境变量覆盖端口和数据库路径；`-Port`、`-DbPath` 是 `run-server.ps1` 的参数，`-SkipBuild` 可跳过编译。
 
+`run-server.ps1` 启动后会保持前台常驻等待请求，**不返回是正常状态**（Ctrl+C 停止）；如果本机同端口已经有健康的本服务，再次运行脚本会直接提示“已经在运行”并以 0 退出，不会重复启动。
+
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `CAMPUS_PORT` | `18080` | 监听端口（绑定 `0.0.0.0`） |

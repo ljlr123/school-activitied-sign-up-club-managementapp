@@ -54,6 +54,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1
 ```
 
 - `run-server.ps1` 会先编译 `cangjie_server/src/main.cj`，再在 `127.0.0.1:18080` 提供 HTTP 服务；数据库默认是 `cangjie_server/data/campus.db`。
+- `run-server.ps1` 是**前台常驻进程**：启动后会停在原终端等待请求，不返回是正常状态，按 Ctrl+C 才停止。若该端口已有健康的本服务，再次运行脚本会直接提示“已经在运行”并退出，不会重复起一份。
 - `run-app.ps1` 会自动构建、安装、启动，并尝试执行 `hdc rport tcp:18080 tcp:18080`；它也会提示服务是否在线。
 - 如果自动端口映射没成功，手动执行（hdc 在 Command Line Tools 的 `sdk\default\openharmony\toolchains\hdc.exe`）：
   `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080`
