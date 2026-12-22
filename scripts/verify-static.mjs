@@ -51,11 +51,14 @@ const required = [
   'app/entry/src/main/ets/entryability/EntryAbility.ets',
   'app/entry/src/main/ets/pages/Index.ets',
   'app/entry/src/main/ets/store/CampusStore.ets',
-  'app/entry/src/main/ets/domain/CampusRules.ts',
+  'app/entry/src/main/ets/domain/CampusModels.ts',
   'app/entry/src/main/resources/base/profile/main_pages.json',
-  'tests/campus-rules.test.mjs',
+  'tests/campus-models.test.mjs',
+  'tests/http-api.test.mjs',
   'cangjie_core/src/main.cj',
-  'cangjie_core/build/campus_core.exe'
+  'cangjie_core/build/campus_core.exe',
+  'cangjie_server/src/main.cj',
+  'scripts/build-server.ps1'
 ];
 for (const relative of required) {
   check(fs.existsSync(path.join(root, relative)), '缺少必需文件: ' + relative);
@@ -78,6 +81,9 @@ try {
   const module = moduleConfig.module;
   check(module?.type === 'entry', 'module.json5 的 module.type 应为 entry');
   check(module?.mainElement === 'EntryAbility', 'module.json5 的 mainElement 应为 EntryAbility');
+  check(Array.isArray(module?.requestPermissions) &&
+    module.requestPermissions.some((permission) => permission.name === 'ohos.permission.INTERNET'),
+    'module.json5 缺少 ohos.permission.INTERNET');
   check(Array.isArray(module?.abilities) && module.abilities.length > 0, 'module.json5 缺少 abilities');
   if (Array.isArray(module?.abilities)) {
     for (const ability of module.abilities) {
@@ -150,8 +156,26 @@ if (fs.existsSync(entryAbility)) {
 const store = path.join(etsDir, 'store/CampusStore.ets');
 if (fs.existsSync(store)) {
   const text = readText(store);
-  check(text.includes('getPreferences'), 'CampusStore 没有使用 preferences 持久化');
-  check(text.includes('persist'), 'CampusStore 没有持久化方法');
+  check(text.includes("from '@kit.NetworkKit'"), 'CampusStore 没有使用 NetworkKit HTTP');
+  check(text.includes('http.createHttp'), 'CampusStore 没有创建 HTTP 请求');
+  check(text.includes('/api/login') && text.includes('/api/signup') && text.includes('/api/cancel'),
+    'CampusStore 没有接入登录、报名和取消接口');
+  check(text.includes('/api/publish') && text.includes('/api/roster') && text.includes('/api/reset'),
+    'CampusStore 没有接入发布、名单和重置接口');
+  check(!text.includes('getPreferences') && !text.includes('preferences.'),
+    'CampusStore 仍在直接使用本地 preferences');
+}
+
+const serverSource = path.join(root, 'cangjie_server/src/main.cj');
+if (fs.existsSync(serverSource)) {
+  const text = readText(serverSource);
+  check(text.includes('TcpServerSocket') && text.includes('routeRequest'),
+    '仓颉服务没有 HTTP 服务器入口');
+  check(text.includes('sqlite3_prepare_v2'), '仓颉服务没有直接调用 SQLite');
+  check(text.includes('PRAGMA foreign_keys = ON'), '仓颉服务没有启用 SQLite 外键');
+  check(text.includes('BEGIN IMMEDIATE') && text.includes('ROLLBACK') && text.includes('COMMIT'),
+    '仓颉服务没有使用 SQL 事务');
+  check(text.includes('uq_signup_active'), '仓颉服务缺少有效报名的部分唯一索引');
 }
 
 if (problems.length === 0) {

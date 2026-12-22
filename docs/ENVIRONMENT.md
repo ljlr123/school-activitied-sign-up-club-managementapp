@@ -1,30 +1,33 @@
 # 本机开发环境记录
 
-记录日期：2026-12-22（Asia/Shanghai）。这套环境已经装好并实际构建、安装、启动过应用，不是待办清单。
+记录日期：2026-12-22，最后更新：2026-12-23（Asia/Shanghai）。这套环境已经实际构建、安装、启动过 App 和仓颉 HTTP+SQL 服务，不是待办清单。
 
 ## 实际安装了什么
 
 | 组件 | 版本 / 位置 | 说明 |
 | --- | --- | --- |
-| Node.js | v24.21.0 | 运行 DevEco CLI 与规则测试 |
+| Node.js | v24.21.0 | 运行 DevEco CLI 与测试（含内置 `node:sqlite` 测试辅助） |
 | DevEco CLI | 1.3.1-stable | `npm install -g @deveco/deveco-cli@stable`，命令为 `C:\Users\36233\AppData\Roaming\npm\devecocli.cmd` |
 | HarmonyOS Command Line Tools | 26.0.1.450 | 从华为下载中心登录后下载、解压到 `D:\tools\deveco-clt-26.0.1.450\command-line-tools` |
 | 工具包附带 JRE | OpenJDK 21.0.12.1 | `D:\tools\deveco-clt-26.0.1.450\command-line-tools\tool\jre`；本机没有单独的 Java |
 | 模拟器镜像 | HarmonyOS 7.0.0(26.0.1)，phone | 由 `devecocli emulator image download` 下载到用户目录的 Huawei\Sdk 下 |
 | 模拟器实例 | `CampusPhone` | 运行时 serial 为 `127.0.0.1:5555` |
-| 仓颉 | 1.0.5 | 原本已安装于 `C:\Program Files (x86)\Cangjie`，`cjc.exe` 可用；没有依赖申请到的插件也能运行 |
+| 仓颉 | 1.0.5 | 原本已安装于 `C:\Program Files (x86)\Cangjie`，`cjc.exe` 可用；没有依赖插件 |
+| SQLite | Windows 自带 `winsqlite3.dll`，3.43.2 | `C:\Windows\System32\winsqlite3.dll`；从 SDK 的 `winsqlite3.lib` 链接 |
+| Windows SDK 导入库 | `C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64\winsqlite3.lib` | 仅编译链接时使用；`build-server.ps1` 会自动在 Windows Kits 目录下找最新版本 |
 
 安装下载包：`D:\tools\deveco-installers\commandline-tools-windows-x64-26.0.1.450.zip`（3,329,804,551 字节）。本地计算 SHA-256 为
 `F06C201322DBFC8219EF845EE357CCFF7CDDA3C183B441CB1314AED42684697D`。
 下载地址来自登录后的华为开发者联盟下载中心；只有官方下载入口，没有使用第三方安装包。
 没有安装 DevEco Studio GUI，也没有安装“仓颉语言开发者体验版”插件；本轮使用官方 Command Line Tools + 独立 Cangjie 1.0.5。
+本轮没有安装 PostgreSQL/GaussDB，也没有新增常驻数据库服务；数据库是服务进程自己用 FFI 打开的本地 SQLite 文件。
 
 ## 用户环境变量
 
 - `DEVECO_CLI_CLT_PATH = D:\tools\deveco-clt-26.0.1.450\command-line-tools`
 - `JAVA_HOME = D:\tools\deveco-clt-26.0.1.450\command-line-tools\tool\jre`
 
-上面两项已经写入当前 Windows 用户的持久环境变量。若换机器，按实际安装路径改。
+上面两项已写入当前 Windows 用户的持久环境变量。若换机器，按实际安装路径改。
 
 ## 可复现命令
 
@@ -34,14 +37,36 @@
 # 1. 模拟器（镜像已下载；首次创建见下方）
 & "$env:APPDATA\npm\devecocli.cmd" emulator start CampusPhone
 
-# 2. 构建；或直接跳到第 3 步，run 会自动构建
-powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1
+# 2. 编译并启动仓颉 HTTP+SQL 服务（保持终端运行；默认 127.0.0.1:18080）
+powershell -ExecutionPolicy Bypass -File .\scripts\run-server.ps1
 
-# 3. 安装并启动到模拟器
+# 3. 另开终端：构建、安装、启动 App；脚本会自动尝试 hdc rport 18080
 powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1:5555
 
-# 4. 截图（输出目录必须不存在同名文件）
-& "$env:APPDATA\npm\devecocli.cmd" ui screenshot --device 127.0.0.1:5555 --path .\docs\screenshots\01-login.png
+# 4. 只构建 App；或只构建服务
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
+```
+
+`run-app.ps1` 用 `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080` 让模拟器的 `127.0.0.1:18080` 转发到主机服务。自动执行失败时手动执行：
+
+```powershell
+$hdc = 'D:\tools\deveco-clt-26.0.1.450\command-line-tools\sdk\default\openharmony\toolchains\hdc.exe'
+& $hdc -t 127.0.0.1:5555 rport tcp:18080 tcp:18080
+& $hdc -t 127.0.0.1:5555 fport ls     # 应看到 tcp:18080 tcp:18080 [Reverse]
+```
+
+`.ps1` 脚本均带 UTF-8 BOM。App 使用 `ohos.permission.INTERNET`；DevEco CLI 文档的 FAQ“Stage模型如何配置支持http明文传输”说明**无需额外明文配置**，所以只在新 `module.json5` 添加了 INTERNET 权限。
+
+```powershell
+# 5. 自动化检查
+node --test tests/http-api.test.mjs
+node --test tests/campus-models.test.mjs
+node scripts/verify-static.mjs
+powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
+
+# 6. 截图（输出文件不能已存在）
+& "$env:APPDATA\npm\devecocli.cmd" ui screenshot --device 127.0.0.1:5555 --path "$env:TEMP\campus-shot.png"
 ```
 
 首次从零创建模拟器（本机已经做过，无需重复）：
@@ -56,6 +81,15 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 
 停止模拟器：`& "$env:APPDATA\npm\devecocli.cmd" emulator stop CampusPhone`。
 
+## 仓颉服务编译与运行细节
+
+- `scripts/build-server.ps1` 会寻找 `cjc.exe`、Windows Kits 下的 `um\x64\winsqlite3.lib`，然后执行 `cjc ... -L <libdir> -l winsqlite3`。
+- 运行时需要 `C:\Windows\System32\winsqlite3.dll`；运行脚本会把 Cangjie runtime 的 `lib\windows_x86_64_cjnative` 加入当前进程 PATH。
+- 默认数据库：`cangjie_server\data\campus.db`；可用环境变量 `CAMPUS_DB` 和 `CAMPUS_PORT` 覆盖，`run-server.ps1` 也支持 `-DbPath`、`-Port`。
+- 数据库文件和 `cangjie_server\build\` 已加入 `.gitignore`。若服务正在运行，重新编译同路径 exe 可能因文件占用失败；先 Ctrl+C 停服务。
+- 第一次启动数据库为空时会建 4 张表并写入种子；不会覆盖已有数据。重置通过 `POST /api/reset` 或 App 内按钮。
+- SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务只面向本机/模拟器演示。
+
 ## 签名情况
 
 - 没有配置正式签名材料；`signature generate` 需要可用的华为签名设备/资格，当前模拟器流程不需要它。
@@ -65,7 +99,8 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 
 ## 已知的本机注意点
 
-- Windows PowerShell 的 `npm.ps1` 被 ExecutionPolicy 拦截时，用 `npm.cmd` 或 `powershell -ExecutionPolicy Bypass -File ...`。仓库里的 `.ps1` 已带 UTF-8 BOM，Windows PowerShell 5 可读中文。
+- Windows PowerShell 的 `npm.ps1` 被 ExecutionPolicy 拦截时，用 `npm.cmd` 或 `powershell -ExecutionPolicy Bypass -File ...`。
 - 输入中文需要模拟器的“小艺输入法”完成首次使用提示；本机模拟器已经完成设置，后续 `devecocli ui text` 可直接输入中文。
 - `.hvigor` / `oh_modules` / `build` 等为构建缓存，已加入 `.gitignore`。安装包和 CLT 在仓库外，不随仓库提交。
 - 若用 DevEco Studio GUI 打开，选择 `app` 目录；需要安装匹配的 HarmonyOS SDK。CLI 使用的 API 目标是 26.0.0。
+- 如果服务停止后 App 提示“连接服务失败，请确认服务已启动”，先执行 `scripts\run-server.ps1`，再检查 `hdc fport ls` 的反向映射。

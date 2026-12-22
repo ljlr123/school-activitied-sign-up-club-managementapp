@@ -1,5 +1,5 @@
 import { campusStore } from '../store/CampusStore';
-import { Activity, ActivityPhase, RosterEntry, Signup, activityPhase } from '../domain/CampusRules';
+import { Activity, ActivityPhase, RosterEntry, Signup, activityPhase } from '../domain/CampusModels';
 
 const COL_BG: string = '#F4F6FB';
 const COL_CARD: string = '#FFFFFF';
@@ -202,9 +202,6 @@ struct Index {
     this.activities = campusStore.getActivities();
     this.mySignups = campusStore.getMySignups();
     this.leaderActivities = campusStore.getLeaderActivities();
-    if (this.selectedActivityId.length > 0) {
-      this.roster = campusStore.getRoster(this.selectedActivityId);
-    }
     this.revision++;
   }
 
@@ -258,11 +255,16 @@ struct Index {
     this.page = 'mine';
   }
 
-  openRoster(activityId: string): void {
-    this.selectedActivityId = activityId;
+  async openRoster(activityId: string): Promise<void> {
     this.banner = '';
+    const result = await campusStore.fetchRoster(activityId);
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.selectedActivityId = activityId;
     this.nowMs = Date.now();
-    this.roster = campusStore.getRoster(activityId);
+    this.roster = result.roster;
     this.page = 'roster';
   }
 
@@ -308,13 +310,17 @@ struct Index {
   }
 
   async resetDemo(): Promise<void> {
-    await campusStore.resetDemo();
+    const result = await campusStore.resetDemo();
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
     this.selectedActivityId = '';
     this.roster = [];
     this.syncUser();
     this.refreshAll();
     this.page = 'login';
-    this.showFeedback('演示数据已重置，可以重新体验了。', false);
+    this.showFeedback(result.message + '，可以重新体验了。', false);
   }
 
   phaseOf(item: Activity): ActivityPhase {
@@ -640,7 +646,7 @@ struct Index {
               .fontWeight(FontWeight.Bold)
               .fontColor(COL_TEXT)
             Blank()
-            Text('本地演示 · 无密码')
+            Text('演示模式 · 无密码')
               .fontSize(11)
               .fontColor(COL_MUTED)
           }
@@ -663,7 +669,7 @@ struct Index {
         .border({ width: 1, color: COL_LINE })
         .margin({ top: 22 })
 
-        Text('所有数据只保存在这台设备上，仅用于课程演示。')
+        Text('数据由校园活动服务保存，仅用于课程演示。')
           .fontSize(11)
           .fontColor(COL_HINT)
           .textAlign(TextAlign.Center)
@@ -760,7 +766,7 @@ struct Index {
             this.ActivityCard(item)
           }, (item: Activity) => item.id + '_' + this.revision.toString())
 
-          Text('数据保存在本机，关闭应用再打开也不会丢。')
+          Text('数据由校园活动服务保存，重新登录后仍然存在。')
             .fontSize(11)
             .fontColor(COL_HINT)
             .width('100%')

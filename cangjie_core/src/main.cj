@@ -340,7 +340,7 @@ main() {
     c5.signup("u_stu", "act_prog", 10)
     println("")
     println("Seed roster sample for act_prog: " + c5.rosterNames("act_prog"))
-    println("Note: this CLI shares the same rules as the App, not the same storage.")
+    println("Note: this is a reference-only in-memory CLI; the App uses cangjie_server.")
     println("")
     checker.report()
 }

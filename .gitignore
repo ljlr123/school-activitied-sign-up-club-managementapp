@@ -19,6 +19,11 @@ tools/
 
 # Cangjie compiled output
 cangjie_core/build/
+cangjie_server/build/
+
+# SQLite demo database (recreated from seed on first run)
+cangjie_server/data/*.db
+cangjie_server/data/*.db-*
 
 # Node
 node_modules/

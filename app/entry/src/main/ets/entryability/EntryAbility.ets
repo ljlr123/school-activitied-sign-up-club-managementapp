@@ -24,7 +24,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private async prepareAndLoad(windowStage: window.WindowStage): Promise<void> {
-    await campusStore.init(this.context);
+    await campusStore.init();
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'CampusDemo', 'Failed to load content. Cause: %{public}s', JSON.stringify(err));
