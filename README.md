@@ -101,6 +101,10 @@ scripts/
   verify-static.mjs                         不依赖 SDK 的结构检查
 tests/
   campus-rules.test.mjs                     规则层测试
+deliverables/
+  campus-mvp-source.zip                     可交给队友/老师的源码与文档压缩包
+  campus-hub-unsigned.hap                   模拟器用 unsigned HAP 副本
+  campus-core-cangjie.exe                   仓颉规则演示的可执行文件副本
 项目计划/                                   历史开题/中期材料，仅作方案参考
 ```
 
