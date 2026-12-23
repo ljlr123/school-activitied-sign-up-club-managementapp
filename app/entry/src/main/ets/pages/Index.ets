@@ -940,50 +940,6 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
-  @Builder RoleNavBar() {
-    Row() {
-      if (this.page !== 'home') {
-        Text('学生活动')
-          .fontSize(12)
-          .fontColor(COL_PRIMARY)
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-          .backgroundColor(COL_SOFT)
-          .borderRadius(11)
-          .margin({ right: 8 })
-          .onClick(() => {
-            this.goHome();
-          })
-      }
-      if (this.canUseClubAdmin() && this.page !== 'manage') {
-        Text('社团管理')
-          .fontSize(12)
-          .fontColor(COL_PRIMARY)
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-          .backgroundColor(COL_SOFT)
-          .borderRadius(11)
-          .margin({ right: 8 })
-          .onClick(() => {
-            this.goManageHome();
-          })
-      }
-      if (this.isSystemAdmin() && this.page !== 'admin') {
-        Text('系统管理')
-          .fontSize(12)
-          .fontColor(COL_PRIMARY)
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-          .backgroundColor(COL_SOFT)
-          .borderRadius(11)
-          .margin({ right: 8 })
-          .onClick(() => {
-            this.openAdminConsole();
-          })
-      }
-    }
-    .width('100%')
-    .padding({ left: 20, right: 20, top: 8, bottom: 2 })
-    .alignItems(VerticalAlign.Center)
-  }
-
   @Builder LoginView() {
     Scroll() {
       Column() {
@@ -1330,9 +1286,6 @@ struct Index {
   @Builder AdminHomeView() {
     Column() {
       this.TopBrandRow()
-      if (this.currentRole !== 'student' || this.page !== 'home') {
-        this.RoleNavBar()
-      }
       Scroll() {
         Column() {
           Text('系统管理')
@@ -1469,6 +1422,8 @@ struct Index {
       .layoutWeight(1)
       .scrollBar(BarState.Off)
       .align(Alignment.TopStart)
+
+      this.MainNav()
     }
     .width('100%')
     .layoutWeight(1)
@@ -1608,9 +1563,6 @@ struct Index {
   @Builder StudentHomeView() {
     Column() {
       this.TopBrandRow()
-      if (this.currentRole !== 'student' || this.page !== 'home') {
-        this.RoleNavBar()
-      }
       Scroll() {
         Column() {
           Text('发现校园里\n值得参加的活动')
@@ -1662,61 +1614,64 @@ struct Index {
       .align(Alignment.TopStart)
       .edgeEffect(EdgeEffect.Spring)
 
-      this.StudentNav()
+      this.MainNav()
     }
     .width('100%')
     .layoutWeight(1)
   }
 
-  @Builder StudentNav() {
-    Row() {
-      Row() {
-        Text('活')
-          .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.page === 'home' ? '#FFFFFF' : COL_MUTED)
-          .width(26)
-          .height(26)
-          .textAlign(TextAlign.Center)
-          .backgroundColor(this.page === 'home' ? COL_PRIMARY : '#EEF2F8')
-          .borderRadius(9)
-        Text('活动')
-          .fontSize(12)
-          .fontWeight(this.page === 'home' ? FontWeight.Bold : FontWeight.Regular)
-          .fontColor(this.page === 'home' ? COL_PRIMARY : COL_MUTED)
-          .margin({ left: 7 })
-      }
-      .layoutWeight(1)
-      .height('100%')
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .onClick(() => {
-        this.goHome();
-      })
+  openMainTab(tabKey: string): void {
+    if (tabKey === this.page) {
+      return;
+    }
+    if (tabKey === 'home') {
+      this.goHome();
+    } else if (tabKey === 'mine') {
+      this.openMine();
+    } else if (tabKey === 'manage') {
+      this.goManageHome();
+    } else if (tabKey === 'admin') {
+      this.openAdminConsole();
+    }
+  }
 
-      Row() {
-        Text('我')
-          .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.page === 'mine' ? '#FFFFFF' : COL_MUTED)
-          .width(26)
-          .height(26)
-          .textAlign(TextAlign.Center)
-          .backgroundColor(this.page === 'mine' ? COL_PRIMARY : '#EEF2F8')
-          .borderRadius(9)
-        Text('我的报名')
-          .fontSize(12)
-          .fontWeight(this.page === 'mine' ? FontWeight.Bold : FontWeight.Regular)
-          .fontColor(this.page === 'mine' ? COL_PRIMARY : COL_MUTED)
-          .margin({ left: 7 })
+  @Builder MainTab(tabKey: string, glyph: string, label: string) {
+    Row() {
+      Text(glyph)
+        .fontSize(12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.page === tabKey ? '#FFFFFF' : COL_MUTED)
+        .width(24)
+        .height(24)
+        .textAlign(TextAlign.Center)
+        .backgroundColor(this.page === tabKey ? COL_PRIMARY : '#EEF2F8')
+        .borderRadius(8)
+      Text(label)
+        .fontSize(11)
+        .fontWeight(this.page === tabKey ? FontWeight.Bold : FontWeight.Regular)
+        .fontColor(this.page === tabKey ? COL_PRIMARY : COL_MUTED)
+        .margin({ left: 4 })
+        .maxLines(1)
+    }
+    .layoutWeight(1)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.openMainTab(tabKey);
+    })
+  }
+
+  @Builder MainNav() {
+    Row() {
+      this.MainTab('home', '活', '活动')
+      this.MainTab('mine', '我', '我的报名')
+      if (this.canUseClubAdmin()) {
+        this.MainTab('manage', '社', '社团管理')
       }
-      .layoutWeight(1)
-      .height('100%')
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .onClick(() => {
-        this.openMine();
-      })
+      if (this.isSystemAdmin()) {
+        this.MainTab('admin', '管', '系统管理')
+      }
     }
     .width('100%')
     .height(62)
@@ -1978,7 +1933,7 @@ struct Index {
       .align(Alignment.TopStart)
       .edgeEffect(EdgeEffect.Spring)
 
-      this.StudentNav()
+      this.MainNav()
     }
     .width('100%')
     .layoutWeight(1)
@@ -2241,9 +2196,6 @@ struct Index {
   @Builder LeaderHomeView() {
     Column() {
       this.TopBrandRow()
-      if (this.currentRole !== 'student' || this.page !== 'home') {
-        this.RoleNavBar()
-      }
       Scroll() {
         Column() {
           Text('社团工作台')
@@ -2384,6 +2336,8 @@ struct Index {
       .scrollBar(BarState.Off)
       .align(Alignment.TopStart)
       .edgeEffect(EdgeEffect.Spring)
+
+      this.MainNav()
     }
     .width('100%')
     .layoutWeight(1)

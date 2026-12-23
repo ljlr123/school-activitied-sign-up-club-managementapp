@@ -195,6 +195,11 @@ if (fs.existsSync(index)) {
     'Index.ets 没有接入多角色入口、清退确认或系统管理操作');
   check(text.includes('formClubId') && text.includes('this.managedClubs'),
     'Index.ets 没有发布时可选择目标社团');
+  check(text.includes('@Builder MainNav') && text.includes('@Builder MainTab') &&
+    text.includes('openMainTab(tabKey') && text.includes("this.MainTab('home'") &&
+    text.includes("this.MainTab('mine'") && text.includes("this.MainTab('manage'") &&
+    text.includes("this.MainTab('admin'") && !text.includes('RoleNavBar') &&
+    !text.includes('StudentNav'), 'Index.ets 底部角色页签未统一或仍保留旧顶部导航');
 }
 
 const serverSource = path.join(root, 'cangjie_server/src/main.cj');

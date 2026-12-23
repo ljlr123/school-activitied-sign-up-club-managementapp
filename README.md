@@ -29,10 +29,11 @@ cangjie_server/data/campus.db（schema v3）
 - **系统管理员**：自动拥有全部社团的社团管理员职责和学生能力，可代任意社团发布活动、查看名单、清退报名者；还在“系统管理”里管理账号最高角色与社团委派。不是单独只显示重置页。
 - **清退报名者**：本社团管理员或系统管理员可在活动开始前清退任意仍有效的报名；在名单行点“清退”后要再点一次“确认清退”。清退后立即释放名额，学生端“我的报名”显示“已清退”，活动详情按钮禁用。被清退者不能再次报名同一活动。
 - **会话**：登录成功签发随机 Bearer 令牌；App 用 Asset Store Kit 保存令牌，杀进程/重启 App 可以恢复登录。登出、过期（默认 7 天）、系统管理员重置后失效；角色/委派修改后已有会话在下一次请求立即按数据库最新权限判断。
+- **底部导航**：活动、我的报名、社团管理、系统管理四个主页面统一使用底栏，并按角色能力显示页签：学生只有“活动 / 我的报名”，社团管理员增加“社团管理”，系统管理员再增加“系统管理”。顶部角色切换按钮已移除；切换页签不会重新登录。
 - **安全基础**：密码 PBKDF2-HMAC-SHA256（600,000 次迭代、每用户随机盐）哈希；令牌只存 SHA-256 哈希；5 次连续密码错误锁定 15 分钟；审计事件不保存密码或令牌。
 - **重置演示数据**：只有系统管理员能重置；清空学生注册、活动、报名、角色委派、凭据和会话后恢复 3 个种子活动、种子社团管理员及初始演示账号密码。
 
-截图（多角色改版）：[账号登录](docs/screenshots/01-login.png) · [学生活动广场](docs/screenshots/04-student-home.png) · [学生注册](docs/screenshots/13-register.png) · [社团工作台（系统管理员视角）](docs/screenshots/02-leader-workbench.png) · [发布时选择所属社团](docs/screenshots/07-publish-form.png) · [带“清退”的报名名单](docs/screenshots/03-roster.png) · [确认清退](docs/screenshots/15-remove-confirm.png) · [清退后的名单](docs/screenshots/16-removed-roster.png) · [系统管理：角色与社团委派](docs/screenshots/14-admin-console.png) · [被清退学生的“我的报名”](docs/screenshots/17-student-removed.png) · [被清退后的活动详情](docs/screenshots/18-removed-detail.png)。仍保留的旧阶段截图（报名成功、取消等）没有引用在本文的当前演示路径中。
+截图（多角色改版）：[账号登录](docs/screenshots/01-login.png) · [学生活动广场（两项底栏）](docs/screenshots/04-student-home.png) · [学生注册](docs/screenshots/13-register.png) · [社团管理员首页（三项底栏）](docs/screenshots/19-bottom-nav-club-admin.png) · [社团工作台（系统管理员视角，四项底栏）](docs/screenshots/02-leader-workbench.png) · [发布时选择所属社团](docs/screenshots/07-publish-form.png) · [带“清退”的报名名单](docs/screenshots/03-roster.png) · [确认清退](docs/screenshots/15-remove-confirm.png) · [清退后的名单](docs/screenshots/16-removed-roster.png) · [系统管理：角色与社团委派](docs/screenshots/14-admin-console.png) · [被清退学生的“我的报名”](docs/screenshots/17-student-removed.png) · [被清退后的活动详情](docs/screenshots/18-removed-detail.png)。仍保留的旧阶段截图（报名成功、取消等）没有引用在本文的当前演示路径中。
 
 ## 演示账号
 
@@ -83,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 - **仓库跟踪的仍是 unsigned HAP**：`deliverables/campus-hub-unsigned.hap`，供 HarmonyOS 模拟器使用；不能当作真机包。
 - 本机已用 `devecocli signature generate` 为当前工程生成自动调试签名：`app/build-profile.json5` 已写入本地签名配置，签名材料（`.p12/.csr/.cer/.p7b`）位于当前用户目录的 `.ohos\config` 下。这一步不需要安装 DevEco Studio GUI。
-- 已构建 `app\entry\build\default\outputs\default\entry-default-signed.hap`（626,756 字节），并在工作区复制为 `deliverables\campus-hub-signed-emulator.hap`。它是 **debug 签名**的调试包，不是发布包。
+- 已构建 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 613,582 字节），并在工作区复制为 `deliverables\campus-hub-signed-emulator.hap`。它是 **debug 签名**的调试包，不是发布包。
 - 官方 `hap-sign-tool` 已校验签名 HAP 的证书链和 Profile：`verify-app success`、`verify-profile success`；Profile 类型为 `debug`，有效期 2026-12-23 至 2027-12-23，包名 `com.example.campushub`。
 - **限制**：该 Profile 的 `device-ids` 只有当前模拟器 `127.0.0.1:5555` 的 UDID。它不是可用于任意真机的包，也没有在真机安装。用 `hdc install -r` 覆盖模拟器现有 unsigned 安装时返回 `install sign info inconsistent`；没有卸载重装，因此 signed 包的安装和签名后的 Asset Store Kit 行为尚未验证。
 - 要为真机签名，需要通过 USB 连接已开启调试的 HarmonyOS 手机，再在 `app` 目录重新执行 `devecocli signature generate --product default` 生成绑定该手机 UDID 的 Profile，然后重新 `scripts\build-app.ps1`；手动签名或正式发布仍需华为开发者账号的证书和 Profile。
@@ -109,15 +110,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 - `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs`：**23 项通过，0 失败**（业务回归 11 + 认证/迁移 7 + 多角色/清退 5）。
 - `node --test tests/campus-models.test.mjs`：**2 项通过，0 失败**。
-- `node scripts/verify-static.mjs`：**67 项检查通过**。
+- `node scripts/verify-static.mjs`：**68 项检查通过**。
 - `cjc` 1.0.5 编译服务成功：链接 `winsqlite3.lib` 与 `bcrypt.lib`；`devecocli build` 输出 `BUILD SUCCESSFUL`。
 - 模拟器上实际验证：系统管理员登录后同时看到学生活动、社团管理、系统管理；在系统管理里搜索王同学并添加“星火计算机协会”委派，数据库将其从学生升为社团管理员；管理员以系统管理员身份进入社团管理可见全部 3 个社团；发布页能选择目标社团；名单里对王同学点“清退”需二次确认，确认后名单 33→32、数据库 `state=removed` 且 `removed_by=u_admin`；王同学重新登录看到“已清退”和禁用的活动详情；被清退后不能再次报名。
+- 底部导航改版后重新构建并在模拟器验证：系统管理员显示四项“活动 / 我的报名 / 社团管理 / 系统管理”，社团管理员显示前三项，普通学生只显示前两项；在社团工作台、系统管理、我的报名之间切换正常且选中态正确。
 - 旧数据库迁移验证：v2 数据库升级到 v3 后旧角色映射为社团管理员、旧 `leader_id` 回填、原活动和报名保留、认证凭据可用于登录。
 - 更详细的命令结果、端到端步骤、修复的问题和未验证内容见 [docs/VERIFICATION.md](docs/VERIFICATION.md)；演示口径见 [docs/DEMO.md](docs/DEMO.md)。
 
 ## 当前边界
 
-**已实现**：HarmonyOS Stage App、账号密码登录、学生自助注册、PBKDF2 密码哈希、随机会话令牌、Bearer 认证、严格等级角色继承、多对多社团管理员、按社团授权发布/名单/清退、系统管理员角色与委派管理、报名清退、登录失败锁定、审计事件、Asset Store Kit 令牌保存与会话恢复、系统管理员重置、SQLite 事务与部分唯一索引、HTTP 集成测试与模拟器联调。
+**已实现**：HarmonyOS Stage App、账号密码登录、学生自助注册、PBKDF2 密码哈希、随机会话令牌、Bearer 认证、严格等级角色继承、多对多社团管理员、按社团授权发布/名单/清退、系统管理员角色与委派管理、报名清退、统一底部角色导航、登录失败锁定、审计事件、Asset Store Kit 令牌保存与会话恢复、系统管理员重置、SQLite 事务与部分唯一索引、HTTP 集成测试与模拟器联调。
 
 **没有实现 / 不能宣称**：
 
