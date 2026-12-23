@@ -79,6 +79,16 @@ node scripts/verify-static.mjs
 powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 ```
 
+## 签名与真机包状态（本机）
+
+- **仓库跟踪的仍是 unsigned HAP**：`deliverables/campus-hub-unsigned.hap`，供 HarmonyOS 模拟器使用；不能当作真机包。
+- 本机已用 `devecocli signature generate` 为当前工程生成自动调试签名：`app/build-profile.json5` 已写入本地签名配置，签名材料（`.p12/.csr/.cer/.p7b`）位于当前用户目录的 `.ohos\config` 下。这一步不需要安装 DevEco Studio GUI。
+- 已构建 `app\entry\build\default\outputs\default\entry-default-signed.hap`（626,756 字节），并在工作区复制为 `deliverables\campus-hub-signed-emulator.hap`。它是 **debug 签名**的调试包，不是发布包。
+- 官方 `hap-sign-tool` 已校验签名 HAP 的证书链和 Profile：`verify-app success`、`verify-profile success`；Profile 类型为 `debug`，有效期 2026-12-23 至 2027-12-23，包名 `com.example.campushub`。
+- **限制**：该 Profile 的 `device-ids` 只有当前模拟器 `127.0.0.1:5555` 的 UDID。它不是可用于任意真机的包，也没有在真机安装。用 `hdc install -r` 覆盖模拟器现有 unsigned 安装时返回 `install sign info inconsistent`；没有卸载重装，因此 signed 包的安装和签名后的 Asset Store Kit 行为尚未验证。
+- 要为真机签名，需要通过 USB 连接已开启调试的 HarmonyOS 手机，再在 `app` 目录重新执行 `devecocli signature generate --product default` 生成绑定该手机 UDID 的 Profile，然后重新 `scripts\build-app.ps1`；手动签名或正式发布仍需华为开发者账号的证书和 Profile。
+- `app/build-profile.json5` 当前含本机路径等签名信息，属于未提交改动；不要提交或推送它。`.p12/.p7b`、`campus-hub-signed-emulator.hap` 也不应提交；signed-emulator HAP 已被 `*.hap` gitignore，不包含在 `campus-mvp-source.zip` 中。
+
 ## 身份与安全设计
 
 - 代码在 `cangjie_server/src/main.cj`。认证表为 `auth_credentials`、`auth_sessions`、`auth_events`；`credential` 保存盐、哈希、迭代数和锁定状态，`auth_sessions` 只保存 `token_hash`（SHA-256）、签发/过期/撤销时间。
@@ -115,8 +125,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 - 服务仍是单线程顺序处理。集成测试中的“容量 1 的活动同时发 20 个 HTTP 请求恰好 1 个成功”是本机回归测试，不是 50 人压测或生产级并发保证；
 - 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、账号禁用/删除、管理员建号后台；
 - 没有撤销清退、清退理由/申诉/通知、签到、统计、导出、搜索筛选、上传或离线缓存；活动不能编辑/下架/删改；社团不能新增/删除；
-- Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；如果在当前 unsigned 调试包或改签名后 ASSET 不可用，应用仍可登录但只能保持内存会话（本次模拟器已验证当前构建可用）；
-- 没有真机签名/安装验证；只在模拟器验证过 unsigned HAP。
+- Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；如果在当前 unsigned 调试包或改签名后 ASSET 不可用，应用仍可登录但只能保持内存会话（会话恢复只在先前 unsigned 模拟器包上验证过，signed 包尚未安装验证）；
+- 没有在真机上安装或验证 HAP。已生成并校验绑定当前模拟器 UDID 的 debug signed HAP，但它不能当作通用真机包；未生成可用于任意真机的签名包。
 - 认证相关 SQL 使用参数绑定；旧业务 SQL 仍是转义字面量，尚未完成全量参数化重构。
 
 ## 代码结构
@@ -155,6 +165,7 @@ tests/
 deliverables/
   campus-mvp-source.zip                     源码与文档压缩包
   campus-hub-unsigned.hap                   模拟器用 unsigned HAP 副本
+  campus-hub-signed-emulator.hap            本机签出的 debug HAP（绑定模拟器 UDID，gitignore，不随仓库分发）
   campus-server-cangjie.exe                 仓颉 HTTP+SQL 服务可执行文件副本（Windows）
   campus-core-cangjie.exe                   保留的纯内存 CLI 可执行文件副本
 项目计划/                                   历史开题/中期材料，仅作方案参考

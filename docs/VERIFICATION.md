@@ -16,8 +16,20 @@
 | 仓颉纯内存规则 CLI（保留对照） | `powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1` | 编译成功；30 项通过，0 失败；`RESULT: ALL CHECKS PASSED` |
 | App 构建 | `devecocli build` / `run-app.ps1` | `BUILD SUCCESSFUL`；`App installed successfully`；`start ability successfully` |
 | 设备→主机端口映射 | `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080` | 映射存在；`[Reverse]` |
+| 自动签名生成（本机） | 在 `app` 目录执行 `devecocli signature generate --product default` | 成功；写入 `app/build-profile.json5`，生成 `.p12/.csr/.cer/.p7b` |
+| 签名包构建与校验 | `scripts/build-app.ps1`；`hap-sign-tool.jar verify-app` / `verify-profile` | 生成 `entry-default-signed.hap`（626,756 字节）；`verify-app success`、`verifiedPassed=True` |
 
-产物：`cangjie_server\build\campus_server.exe`、`app\entry\build\default\outputs\default\entry-default-unsigned.hap`（unsigned，模拟器可装）；未配置真机签名。机器码仅在本机工具链生成和验证。
+产物：`cangjie_server\build\campus_server.exe`、`app\entry\build\default\outputs\default\entry-default-unsigned.hap`（unsigned，模拟器可装）。本轮另生成了绑定当前模拟器 UDID 的 debug signed HAP（见下节）；没有真机签名材料或真机包。机器码仅在本机工具链生成和验证。
+
+## 签名包与真机状态（2026-12-23 补充）
+
+- 本机 `devecocli auth status` 已登录华为开发者账号且团队有效；在 `app` 目录执行 `devecocli signature generate --product default` 成功，自动写入本机 `app/build-profile.json5` 的 `signingConfigs`，签名材料位于当前用户目录 `.ohos\config`。该配置是未提交的本地改动，含本机签名信息，不应提交或推送。
+- 构建产出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（626,756 字节，SHA-256 `694D27FCCA295B295195408E38A6621F63104A792E634C6AB50F0AE94AD7D323`），并复制为 `deliverables\campus-hub-signed-emulator.hap`（`*.hap` 被 gitignore，不进入 Git/源码 zip）。
+- 官方 `hap-sign-tool.jar verify-app`：`verify-app success`；`verify-profile`：`verifiedPassed=True`。Profile 类型为 `debug`，包名 `com.example.campushub`，有效期 2026-12-23 至 2027-12-23。
+- Profile 的 `debug-info.device-ids` 只有 1 项；用 `hdc shell bm get --udid` 取到的当前模拟器 `127.0.0.1:5555` UDID 与该值一致。**这个 signed HAP 是绑定模拟器的调试签名包，不是通用真机包。**
+- 尝试 `hdc -t 127.0.0.1:5555 install -r entry-default-signed.hap` 时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`（模拟器上已有 unsigned 安装，签名信息不一致）；没有执行卸载重装。因此 signed HAP 的安装、启动、签名后 Asset Store Kit 会话恢复都**未验证**，当前模拟器仍保留原 unsigned 安装。
+- 真机使用需要在手机上开启开发者模式/USB 调试并通过 USB 连接后，重新执行 `signature generate`（让 Profile 绑定该真机 UDID；工具需要时加 `--force`）再构建；手动/正式发布需另用华为开发者证书和 Profile。
+- 签名构建的 `hvigor` daemon 未让外层构建命令自行退出；在确认 signed 产物存在且官方校验通过后，结束了挂起的构建作业。源码/测试未因签名步骤修改，因此未重跑 23 项测试。
 
 ## 多角色、社团委派与清退自动化覆盖（`tests/roles-removal.test.mjs`）
 
@@ -76,4 +88,4 @@
 - 服务停止/断网/弱网/超时时的完整 UI 恢复演练（代码有 catch/提示，自动化覆盖 HTTP 401，但未做真实网络故障演练）；
 - 离线缓存、深色模式、无障碍、分屏/悬浮窗；
 - 消息、统计、签到（`checkedIn` 始终 false）、名单筛选/导出、搜索、上传；
-- 真机签名、unsigned 以外证书的 ASSET 行为、上架流程；只验证模拟器 unsigned HAP 和本次构建的 ASSET。
+- 真机签名/安装、真机上的 ASSET 行为、上架流程；signed HAP 的安装和签名后 ASSET 行为；只验证过模拟器 unsigned HAP 的安装/ASSET 恢复，以及本机自动签名包的工具级签名校验。
