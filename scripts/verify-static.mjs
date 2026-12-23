@@ -228,6 +228,9 @@ if (fs.existsSync(serverSource)) {
   check(text.includes('/api/roster/remove') && text.includes('/api/admin/users/role') &&
     text.includes('/api/admin/clubs/admins') && text.includes('/api/admin/users'),
     '仓颉服务没有暴露清退与角色管理接口');
+  check(text.includes('func createClub(') && text.includes('func isValidHexColor(') &&
+    text.includes('club_created') && text.includes('"/api/admin/clubs"'),
+    '仓颉服务没有系统管理员创建社团接口或主题色校验');
 }
 
 if (problems.length === 0) {

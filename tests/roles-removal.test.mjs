@@ -352,3 +352,66 @@ test('a club admin can remove a signup after the signup deadline but not after t
   assert.equal(removed.status, 200);
   assert.equal(removed.data.code, 'removed');
 });
+
+test('system admin creates a club that is immediately available for delegation and publishing', async () => {
+  const wang = await login('u_wang');
+  const li = await login('u_li');
+  const admin = await login('u_admin');
+
+  for (const token of [wang.token, li.token]) {
+    const denied = await raw('/api/admin/clubs?' + params({
+      name: '无权创建', intro: 'x', accent: '#7C5CFC'
+    }), { method: 'POST', token });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.data.code, 'role_denied');
+  }
+
+  const emptyName = await raw('/api/admin/clubs?' + params({
+    name: '   ', intro: 'x', accent: '#7C5CFC'
+  }), { method: 'POST', token: admin.token });
+  assert.equal(emptyName.data.ok, false);
+  assert.equal(emptyName.data.code, 'club_name_empty');
+
+  const badAccent = await raw('/api/admin/clubs?' + params({
+    name: '颜色错误', intro: 'x', accent: 'red'
+  }), { method: 'POST', token: admin.token });
+  assert.equal(badAccent.data.ok, false);
+  assert.equal(badAccent.data.code, 'club_accent_invalid');
+
+  const described = await raw('/api/admin/clubs?' + params({
+    name: '数据科学社', intro: '一起分析真实数据', accent: '#7C5CFC'
+  }), { method: 'POST', token: admin.token });
+  assert.equal(described.status, 200);
+  assert.equal(described.data.ok, true);
+  assert.equal(described.data.code, 'club_created');
+  assert.equal(described.data.snapshot.clubs.length, 4);
+  const created = described.data.snapshot.clubs.find((club) => club.name === '数据科学社');
+  assert.ok(created);
+  assert.match(created.id, /^club_[0-9a-f]{16}$/);
+  assert.equal(created.intro, '一起分析真实数据');
+  assert.equal(created.accent, '#7C5CFC');
+  assert.deepEqual(created.adminIds, []);
+  assert.ok(described.data.snapshot.user.managedClubIds.includes(created.id));
+
+  const defaultAccent = await raw('/api/admin/clubs?' + params({
+    name: '默认颜色社团', intro: ''
+  }), { method: 'POST', token: admin.token });
+  assert.equal(defaultAccent.data.ok, true);
+  const defaultClub = defaultAccent.data.snapshot.clubs.find((club) => club.name === '默认颜色社团');
+  assert.equal(defaultClub.accent, '#2F6BFF');
+  assert.equal(defaultClub.intro, '');
+
+  const assign = await raw('/api/admin/clubs/admins?' + params({
+    action: 'add', clubId: created.id, userId: 'u_wang'
+  }), { method: 'POST', token: admin.token });
+  assert.equal(assign.data.ok, true);
+  const wangNow = await raw('/api/snapshot', { token: wang.token });
+  assert.ok(wangNow.data.snapshot.user.managedClubIds.includes(created.id));
+
+  const published = await raw('/api/publish?' + params({
+    clubId: created.id, title: '新社团第一场活动', location: '数据实验室', capacity: '8'
+  }), { method: 'POST', token: wang.token });
+  assert.equal(published.data.ok, true);
+  const newActivity = published.data.snapshot.activities.find((activity) => activity.title === '新社团第一场活动');
+  assert.equal(newActivity.clubId, created.id);
+});

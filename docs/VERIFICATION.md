@@ -1,6 +1,6 @@
 # 已验证结果与实际范围
 
-验证日期：2026-12-23（Asia/Shanghai）；设备：`CampusPhone` 模拟器，HarmonyOS 7.0.0(26.0.1)，serial `127.0.0.1:5555`；分支 `feat/http-sql-server`。
+验证日期：2026-12-23，最后更新：2026-12-24（Asia/Shanghai）；设备：`CampusPhone` 模拟器，HarmonyOS 7.0.0(26.0.1)，serial `127.0.0.1:5555`；分支 `feat/http-sql-server`。
 
 ## 命令结果
 
@@ -8,41 +8,42 @@
 | --- | --- | --- |
 | 业务 HTTP + SQL 集成测试 | `node --test tests/http-api.test.mjs` | **11 项通过，0 失败** |
 | 身份与安全集成测试 | `node --test tests/auth-security.test.mjs` | **7 项通过，0 失败** |
-| 多角色/社团管理员/清退测试 | `node --test tests/roles-removal.test.mjs` | **5 项通过，0 失败** |
-| 三文件合计 | `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs` | **23 项通过，0 失败** |
+| 多角色/社团管理员/清退/创建社团测试 | `node --test tests/roles-removal.test.mjs` | **6 项通过，0 失败** |
+| 三文件合计 | `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs` | **24 项通过，0 失败** |
 | App 展示阶段模型测试 | `node --test tests/campus-models.test.mjs` | **2 项通过，0 失败** |
-| 结构静态检查 | `node scripts/verify-static.mjs` | **68 项检查通过** |
+| 结构静态检查 | `node scripts/verify-static.mjs` | **69 项检查通过** |
 | 仓颉 HTTP 服务编译 | `powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1` | 编译成功；链接 `winsqlite3.lib` 与 `bcrypt.lib` |
 | 仓颉纯内存规则 CLI（保留对照） | `powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1` | 编译成功；30 项通过，0 失败；`RESULT: ALL CHECKS PASSED` |
 | App 构建 | `devecocli build` / `run-app.ps1` | `BUILD SUCCESSFUL`；`App installed successfully`；`start ability successfully` |
 | 设备→主机端口映射 | `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080` | 映射存在；`[Reverse]` |
 | 自动签名生成（本机） | 在 `app` 目录执行 `devecocli signature generate --product default` | 成功；写入 `app/build-profile.json5`，生成 `.p12/.csr/.cer/.p7b` |
-| 签名包构建与校验 | `scripts/build-app.ps1`；`hap-sign-tool.jar verify-app` / `verify-profile` | 生成 `entry-default-signed.hap`（本轮 613,582 字节）；`verify-app success`、`verifiedPassed=True` |
+| 签名包构建与校验 | `scripts/build-app.ps1`；`hap-sign-tool.jar verify-app` / `verify-profile` | 生成 `entry-default-signed.hap`（本轮 638,366 字节）；`verify-app success`、`verifiedPassed=True` |
 
 产物：`cangjie_server\build\campus_server.exe`、`app\entry\build\default\outputs\default\entry-default-unsigned.hap`（unsigned，模拟器可装）。本轮另生成了绑定当前模拟器 UDID 的 debug signed HAP（见下节）；没有真机签名材料或真机包。机器码仅在本机工具链生成和验证。
 
 ## 签名包与真机状态（2026-12-23 补充）
 
 - 本机 `devecocli auth status` 已登录华为开发者账号且团队有效；在 `app` 目录执行 `devecocli signature generate --product default` 成功，自动写入本机 `app/build-profile.json5` 的 `signingConfigs`，签名材料位于当前用户目录 `.ohos\config`。该配置是未提交的本地改动，含本机签名信息，不应提交或推送。
-- 构建产出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 613,582 字节，SHA-256 `9BF2B776C61DD97669F46C9120021D27AED09773B6674C44E255F2D98FB37AC1`），并复制为 `deliverables\campus-hub-signed-emulator.hap`（`*.hap` 被 gitignore，不进入 Git/源码 zip）。
+- 构建产出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 638,366 字节，SHA-256 `89E3C82CB7AB3F52F7B18144E2938532B600CA85FC5CAD0B886395DC093E186B`），并复制为 `deliverables\campus-hub-signed-emulator.hap`（`*.hap` 被 gitignore，不进入 Git/源码 zip）。
 - 官方 `hap-sign-tool.jar verify-app`：`verify-app success`；`verify-profile`：`verifiedPassed=True`。Profile 类型为 `debug`，包名 `com.example.campushub`，有效期 2026-12-23 至 2027-12-23。
 - Profile 的 `debug-info.device-ids` 只有 1 项；用 `hdc shell bm get --udid` 取到的当前模拟器 `127.0.0.1:5555` UDID 与该值一致。**这个 signed HAP 是绑定模拟器的调试签名包，不是通用真机包。**
 - 尝试 `hdc -t 127.0.0.1:5555 install -r entry-default-signed.hap` 时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`（模拟器上已有 unsigned 安装，签名信息不一致）；没有执行卸载重装。因此 signed HAP 的安装、启动、签名后 Asset Store Kit 会话恢复都**未验证**，当前模拟器仍保留原 unsigned 安装。
 - 真机使用需要在手机上开启开发者模式/USB 调试并通过 USB 连接后，重新执行 `signature generate`（让 Profile 绑定该真机 UDID；工具需要时加 `--force`）再构建；手动/正式发布需另用华为开发者证书和 Profile。
-- 签名构建的 `hvigor` daemon 未让外层构建命令自行退出；在确认 signed 产物存在且官方校验通过后，结束了挂起的构建作业。源码/测试未因签名步骤修改，因此未重跑 23 项测试。
+- 签名构建的 `hvigor` daemon 未让外层构建命令自行退出；在确认 signed 产物存在且官方校验通过后，结束了挂起的构建作业。源码/测试未因签名步骤修改，当时未重跑 23 项测试；之后底部导航和创建社团两次改版均重新构建并运行自动化，当前为 24 项通过、静态 69 项。
 
-## 多角色、社团委派与清退自动化覆盖（`tests/roles-removal.test.mjs`）
+## 多角色、社团委派、清退与创建社团自动化覆盖（`tests/roles-removal.test.mjs`）
 
 1. **严格等级继承**：学生有效身份 `["student"]`；社团管理员 `["student","club_admin"]` 且只管理 `club_cs`；系统管理员有效身份包含三重并管理全部三个社团。系统管理员可作为学生报名/取消（继承学生能力）。
 2. **按所属社团发布**：李同学向 `club_photo` 发布被 403 `role_denied`，向自己的 `club_cs` 发布成功；普通学生发布被 403；系统管理员可向任意 `club_photo` 发布；缺少 `clubId` 返回 `club_missing`。
 3. **角色管理**：普通学生和社团管理员访问系统管理接口被 403；系统管理员搜索账号、给无委派账号直接设 `club_admin` 被 409 `club_assignment_required`；添加 `club_cs` 委派会立即把王同学升为 `club_admin`，旧 token 下一次 snapshot 便看到新角色/管理社团，且可以查看该社团名单；再加 `club_photo` 后同一账号管理两个社团；逐个移除后最后一个委派会降回学生。唯一系统管理员把自己降为 `student` 返回 409 `last_system_admin`，随后仍能访问管理接口。
 4. **名单与清退授权**：程序设计大赛名单对王同学 403、对非本社团的周同学 403、对李同学和系统管理员 200。王同学报名后，周同学清退被 403、王同学自己清退被 403；系统管理员清退成功，名单/活动有效报名数 33→32、剩余名额回到 18，名单不再含王同学；王同学 snapshot `signedByMe=false`、`removedByMe=true`、`mySignups` 最新状态 `removed`；再次报名返回 `removed_by_admin`；重复清退返回 409 `signup_not_active`；数据库记录 `removed_by='u_admin'`、`removed_at>0`。
 5. **清退时间窗**：活动开始后（`now >= start_at`）本社团管理员清退返回 409 `activity_started` 且报名仍 active；把 `sign_end_at` 设为过去但 `start_at` 仍未到时，清退成功——验证“报名截止后仍可清退到活动开始前”。
+6. **系统管理员创建社团**：王同学和社团管理员李同学调用 `POST /api/admin/clubs` 均 403；空名称返回 `club_name_empty`，非法颜色 `red` 返回 `club_accent_invalid`；系统管理员创建“数据科学社”返回 `club_created`，snapshot 社团数 3→4，生成 `club_<16位十六进制>` 唯一 ID，简介和主题色正确、`adminIds` 初始为空，系统管理员 `managedClubIds` 自动包含新社团。未传颜色时默认 `#2F6BFF`；随后把新社团委派给王同学并成功用新社团发布活动。
 
 ## 身份与安全自动化覆盖（`tests/auth-security.test.mjs`）
 
 1. **口令与令牌落库形式**：`auth_credentials` 有 64 位十六进制哈希、32 位十六进制盐、`iterations=600000`、`algorithm=pbkdf2-hmac-sha256`；密码不落库。登录令牌是 64 位十六进制随机串；`auth_sessions.token_hash` 等于 SHA-256，原始令牌值查不到；snapshot JSON 不含密码哈希、盐或令牌。
-2. **401 与旧登录**：snapshot、signup、cancel、publish、roster、logout、reset 无/畸形令牌均 401 `session_invalid`；旧 `/api/login?userId=u_wang` 返回 404。
+2. **401 与旧登录**：snapshot、signup、cancel、publish、roster、admin clubs、logout、reset 无/畸形令牌均 401 `session_invalid`；旧 `/api/login?userId=u_wang` 返回 404。
 3. **登录锁定与身份冒用**：未知学号和错误密码同文案 `invalid_credentials`；4 次错后成功登录清零；5 次错后锁定 15 分钟（正确密码也 429）。带令牌仍传 `userId=u_li` 的发布会 403；社团管理员传 `userId=u_wang` 报名实际归自己（等级继承后允许学生报名）；系统管理员可以看名单。旧“负责人不能报名/管理员不能看名单”的断言已按新等级模型改写。
 4. **自助注册**：201、随机令牌、`role=student`、`roles=["student"]`、`managedClubIds=[]`；重复学号 409；非法学号/短密码 400；新账号可再次登录；`userId` 参数不改变身份；普通学生发布 403；注册响应不回显密码。
 5. **登出与过期**：logout 后旧令牌访问 snapshot 为 401，再用它 logout 也 401；直接 SQL 把会话 `expires_at` 改到过去后访问为 401。
@@ -65,16 +66,17 @@
 6. 点王同学行的“清退”：横幅提示“再次点击‘确认清退’”，该行按钮变红为“确认清退”（[确认清退](screenshots/15-remove-confirm.png)）。再次点击后提示“已清退该报名者”，名单人数 33→32 且王同学行消失（[清退后的名单](screenshots/16-removed-roster.png)）；数据库记录 `state='removed'`、`removed_by='u_admin'`、`removed_at>0`，活动 active signup 33→32。
 7. 切换账号用王同学 `20241001` 登录（界面显示其最高角色“社团管理员”），点“我的报名”：活动显示红色“已清退”，提示“已被管理员清退，名额已释放”，有效报名 0 场（[被清退学生的我的报名](screenshots/17-student-removed.png)）。进入详情：页面显示“管理员处理 / 已被清退，不能再次报名”，底部“已被管理员清退”按钮禁用并说明不能再次报名（[清退后的详情](screenshots/18-removed-detail.png)）。
 8. **强停并重启当前构建**：`aa force-stop com.example.campushub` 后 `aa start`；等待启动画面消失后直接恢复到王同学已登录的活动广场（不是登录页），没有重新输入密码。说明多角色改版仍保留 Asset Store Kit 令牌保存与会话恢复。
-9. 早前在认证版构建上还验证过学生表单注册、错误密码提示、401 后清除 token、重置后旧会话失效、App 强停恢复；本轮 23 项自动化中继续覆盖注册/401/登出/过期/重置。最终再执行系统管理员重置并强停重启 App：工作库回到种子状态（37 用户、0 会话、3 活动、3 条种子社团委派、56 条种子有效报名），App 回登录页并提示旧会话已失效。
+9. 早前在认证版构建上还验证过学生表单注册、错误密码提示、401 后清除 token、重置后旧会话失效、App 强停恢复；本轮 24 项自动化中继续覆盖注册/401/登出/过期/重置。最终再执行系统管理员重置并强停重启 App：工作库回到种子状态（37 用户、0 会话、3 活动、3 条种子社团委派、56 条种子有效报名），App 回登录页并提示旧会话已失效。
 10. **底部导航改版后**：重新构建并安装新 unsigned HAP（`hdc install -r` 成功）。系统管理员首页底部显示“活动 / 我的报名 / 社团管理 / 系统管理”四项，顶部原角色入口已消失；依次点底栏“社团管理”“系统管理”“我的报名”再回“活动”，页面均切换且高亮正确，四个主页面底部都保留导航。以社团管理员 `20241002` 登录只显示前三项；以普通学生 `20241001` 登录只显示“活动 / 我的报名”两项。截图：[社团管理员首页](screenshots/19-bottom-nav-club-admin.png)、[学生活动广场](screenshots/04-student-home.png)、[社团工作台](screenshots/02-leader-workbench.png)、[系统管理](screenshots/14-admin-console.png)。
+11. **创建社团改版后**：重新构建安装 unsigned HAP 并重启模拟器后（恢复了 `hdc rport`），余老师进入系统管理能看到“新建社团”表单（[表单](screenshots/20-create-club-form.png)）。输入“数据科学社”和简介“用数据发现校园故事”，默认蓝色主题，点“创建社团”：提示“社团已创建”，名称/简介清空；数据库新增 `club_afdba0a324e6c27c`，社团数 3→4；底部切到“社团管理”显示“管理 4 个社团”和“数据科学社”（[创建后的社团工作台](screenshots/21-club-created-workbench.png)）。自动化另外覆盖空名称、非法色值、非管理员 403、未传颜色默认值、委派到新社团并发布。
 
 ## 已知事实与修复记录
 
 - 应用不使用 `@kit.ArkData preferences`；`CampusStore.ets` 使用 `@kit.NetworkKit` 和 `@kit.AssetStoreKit`，密码明文或令牌不会落到 preferences。旧纯内存 `CampusRules.ts` 和旧规则测试已删除；`CampusModels.ts` 只剩类型与阶段展示函数。
 - 本轮实现 v3 时修复了注册 SQL 仍写旧 `club_id` 列的问题；后台管理接口成功响应返回最新 snapshot，使管理员改自己角色后 App 能即时刷新。
 - 模拟器第一次检查“我的报名”时发现身份徽标写死“学生”，与刚提升的社团管理员不一致；已改为显示 `roleLabel(currentRole)`，重建/安装/登录后确认显示“社团管理员”（截图 17 的最终版本为修正后的）。
-- `scripts/verify-static.mjs` 原先断言 `CampusStore` 不含任何 `userId=`；新系统管理调用把 `userId` 作为被管理账号参数是合法的，已改为检查仍是 Bearer 身份，并新增多角色/委派/清退/迁移及底部角色页签检查（59→68 项）。
-- 本轮曾发现服务二进制在补管理接口快照后没有重编译，随后重新 `build-server.ps1` 并重跑测试；最终确认 exe 时间晚于源码，23 项通过。
+- `scripts/verify-static.mjs` 原先断言 `CampusStore` 不含任何 `userId=`；新系统管理调用把 `userId` 作为被管理账号参数是合法的，已改为检查仍是 Bearer 身份，并新增多角色/委派/清退/迁移、底部角色页签及创建社团接口检查（59→69 项）。
+- 本轮曾发现服务二进制在补管理接口快照后没有重编译，随后重新 `build-server.ps1` 并重跑测试；最终确认 exe 时间晚于源码；创建社团改版后 24 项通过。
 - 种子系统管理员显示名从“张老师”改为“余老师”；重建服务并重置后，数据库、API snapshot、App 社团工作台/系统管理均显示“余老师”，登录标识 `T0001` 和默认密码不变；同步重拍截图 02、14。
 - 清退二次确认采用页面内二次点击（非系统原生对话框），避免误触；被清退后的“不能再次报名”同时由服务端 `signup` 的 `removed_by_admin` 检查保证，不只靠 UI 禁用。
 - 清退只允许活动开始前；测试通过直接改 SQLite 时间验证活动已开始拒绝、报名截止后仍允许。没有 UI 修改活动时间的入口，时间窗属自动化验证而非手动点击。
@@ -84,7 +86,7 @@
 - HTTPS/TLS、证书或真实公网部署；多云/多实例/连接池/真实网络环境；
 - 50 人及以上的真实并发、压力、延迟/吞吐基准；多进程 SQLite 共享；幂等键；
 - 密码找回/修改密码、强制改密、MFA/验证码、短信/邮箱核验；账号禁用/删除、管理员建号后台；
-- 系统管理 UI 只实际走了搜索、选中账号和添加一个社团委派；设置/移除角色与委派按钮、最后系统管理员保护、降级规则由自动化接口覆盖，未逐一点 UI；
+- 系统管理 UI 实际操作了搜索、选中账号、添加社团委派和新建社团（默认主题色）；自定义主题色、设置/移除角色与委派按钮、最后系统管理员保护、降级规则由自动化接口覆盖，未逐一点 UI；
 - 清退理由/撤销清退/申诉/通知，因为未实现；
 - 服务停止/断网/弱网/超时时的完整 UI 恢复演练（代码有 catch/提示，自动化覆盖 HTTP 401，但未做真实网络故障演练）；
 - 离线缓存、深色模式、无障碍、分屏/悬浮窗；

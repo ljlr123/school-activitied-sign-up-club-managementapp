@@ -1,10 +1,10 @@
 # 2 分钟现场演示与答辩口径
 
-截图：[账号登录](screenshots/01-login.png) · [学生活动广场](screenshots/04-student-home.png) · [学生注册](screenshots/13-register.png) · [社团工作台（系统管理员视角）](screenshots/02-leader-workbench.png) · [发布时选择所属社团](screenshots/07-publish-form.png) · [带“清退”的名单](screenshots/03-roster.png) · [确认清退](screenshots/15-remove-confirm.png) · [清退后的名单](screenshots/16-removed-roster.png) · [系统管理：角色与社团委派](screenshots/14-admin-console.png) · [被清退学生的“我的报名”](screenshots/17-student-removed.png) · [被清退后的活动详情](screenshots/18-removed-detail.png)
+截图：[账号登录](screenshots/01-login.png) · [学生活动广场](screenshots/04-student-home.png) · [学生注册](screenshots/13-register.png) · [社团工作台（系统管理员视角）](screenshots/02-leader-workbench.png) · [发布时选择所属社团](screenshots/07-publish-form.png) · [带“清退”的名单](screenshots/03-roster.png) · [确认清退](screenshots/15-remove-confirm.png) · [清退后的名单](screenshots/16-removed-roster.png) · [系统管理：角色与社团委派](screenshots/14-admin-console.png) · [新建社团表单](screenshots/20-create-club-form.png) · [创建后的社团工作台](screenshots/21-club-created-workbench.png) · [被清退学生的“我的报名”](screenshots/17-student-removed.png) · [被清退后的活动详情](screenshots/18-removed-detail.png)
 
 ## 先记住三句话
 
-1. 这是可运行的最小版本：账号注册与报名、学生→社团管理员→系统管理员的严格等级继承、多对多社团管理员、按所属社团发布/看名单/清退。
+1. 这是可运行的最小版本：账号注册与报名、学生→社团管理员→系统管理员的严格等级继承、多对多社团管理员、按所属社团发布/看名单/清退、系统管理员创建新社团。
 2. 业务走 **App → Bearer 会话 → HTTP → 仓颉服务 → SQLite**；密码用 PBKDF2-HMAC-SHA256 哈希，令牌只存哈希，App 令牌放 Asset Store Kit。
 3. 它是**本地演示加固版**：有真正的账号密码验证、会话和授权，但没有 HTTPS、云部署、多实例或高并发压测；不能按生产系统讲。
 
@@ -26,7 +26,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1
 | 李同学 · 社团管理员 | `20241002` | 学生 + 星火计算机协会管理 |
 | 周同学 · 社团管理员 | `20241003` | 学生 + 光影摄影社管理 |
 | 赵同学 · 社团管理员 | `20241004` | 学生 + 青年志愿者协会管理 |
-| 余老师 · 系统管理员 | `T0001` | 三重身份；全部社团、角色管理、重置 |
+| 余老师 · 系统管理员 | `T0001` | 三重身份；全部社团、角色管理、新建社团、重置 |
 
 若登录页提示连接失败：先看终端 A 是否在运行，再确认 `hdc.exe -t 127.0.0.1:5555 fport ls` 中有 `tcp:18080 tcp:18080 [Reverse]`；没有就执行 `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080`。
 
@@ -42,12 +42,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1
    - 在“社团管理员委派”里点“星火计算机协会”：王同学的角色标签从“学生”变成“社团管理员”，星火计算机协会被选中；服务器记录一条 `club_admins` 委派，下一次请求起该账号就是“学生 + 社团管理员”。
    - 可说：“一个社团可以有多名管理员，同一人也可以被委派多个社团；移除最后一个社团会降回学生。只有系统管理员能改角色，而且不能把最后一个系统管理员降级。”
    - 这里也可以演示把某账号设为 `system_admin`，或移除委派。
+   - 同一页面的“新建社团”可以填写社团名称、简介和主题色（默认蓝色）。点“创建社团”后提示“社团已创建”，表单清空；新社团立即出现在“社团管理”列表，以及账号权限卡的委派选项里。当前只支持新建，不支持修改或删除社团。
 
 3. **社团管理员只能管理所属社团**
    - 切回李同学（`20241002`）→ 学生首页有“社团管理”，进入后“我的管理范围”只有星火计算机协会。
    - 点“发布新活动” → “所属社团”只能看到/选择被委派的社团；填写标题、地点、名额后发布。
    - 可说：“发布接口现在要求明确的 `clubId`；服务端检查 `club_admins` 或系统管理员才放行，学生不能发布，其他社团管理员也不能给这个社团发布。”
-   - 系统管理员登录时“社团管理”能看到全部三个社团，并可代任意社团发布。
+   - 系统管理员登录时“社团管理”能看到全部社团（种子 3 个加新建社团），并可代任意社团发布。
 
 4. **管理员清退个别报名者**
    - 让一名学生（例如 `20241001`）报名这个活动；管理员/该社团管理员进入活动“查看名单”，名单按报名时间排序。

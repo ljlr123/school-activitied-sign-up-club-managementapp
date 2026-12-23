@@ -166,6 +166,7 @@ test('protected routes reject missing, malformed and old-style unauthenticated c
     ['POST', '/api/cancel?activityId=act_3'],
     ['POST', '/api/publish?clubId=club_cs&title=x&location=y&capacity=5'],
     ['GET', '/api/roster?activityId=act_3'],
+    ['POST', '/api/admin/clubs?name=test&intro=&accent=%237C5CFC'],
     ['POST', '/api/auth/logout'],
     ['POST', '/api/reset']
   ];

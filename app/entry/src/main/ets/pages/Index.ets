@@ -133,6 +133,10 @@ struct Index {
   @State adminSelectedUserId: string = '';
   @State adminBusy: boolean = false;
   @State adminRevision: number = 0;
+  @State newClubName: string = '';
+  @State newClubIntro: string = '';
+  @State newClubAccent: string = '#2F6BFF';
+  @State newClubBusy: boolean = false;
   @State rosterBusy: boolean = false;
   @State pendingRemovalSignupId: string = '';
   private timerId: number = -1;
@@ -375,6 +379,9 @@ struct Index {
     this.refreshAll();
     this.adminQuery = '';
     this.adminSelectedUserId = '';
+    this.newClubName = '';
+    this.newClubIntro = '';
+    this.newClubAccent = '#2F6BFF';
     this.page = 'admin';
     this.loadAdminUsers();
   }
@@ -534,6 +541,10 @@ struct Index {
     return ['student', 'club_admin', 'system_admin'];
   }
 
+  clubAccentOptions(): string[] {
+    return ['#2F6BFF', '#F08A3C', '#12A57A', '#7C5CFC', '#D94A64'];
+  }
+
   async loadAdminUsers(): Promise<void> {
     if (this.adminBusy) {
       return;
@@ -639,6 +650,35 @@ struct Index {
     const result = await campusStore.assignClubAdmin(clubId, user.id, adding);
     this.adminBusy = false;
     await this.finishAdminAction(result);
+  }
+
+  async submitCreateClub(): Promise<void> {
+    if (this.newClubBusy) {
+      return;
+    }
+    const name = this.newClubName.trim();
+    if (name.length === 0) {
+      this.showFeedback('请填写社团名称', true);
+      return;
+    }
+    this.newClubBusy = true;
+    const result = await campusStore.createClub(name, this.newClubIntro.trim(), this.newClubAccent);
+    this.newClubBusy = false;
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.newClubName = '';
+    this.newClubIntro = '';
+    this.newClubAccent = '#2F6BFF';
+    this.nowMs = Date.now();
+    this.syncUser();
+    this.refreshAll();
+    this.showFeedback(result.message, false);
   }
 
   phaseOf(item: Activity): ActivityPhase {
@@ -1348,6 +1388,8 @@ struct Index {
           .border({ width: 1, color: COL_LINE })
           .margin({ top: 22 })
 
+          this.AdminCreateClubCard()
+
           if (this.adminSelectedUserId.length > 0) {
             this.AdminEditCard()
           }
@@ -1558,6 +1600,117 @@ struct Index {
       .border({ width: 1, color: COL_LINE })
       .margin({ top: 16 })
     }
+  }
+
+  @Builder AdminCreateClubCard() {
+    Column() {
+      Text('新建社团')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(COL_TEXT)
+        .width('100%')
+      Text('系统管理员可以创建新的校园社团；创建后会出现在社团管理、角色委派和发布社团选项中。当前不支持修改或删除社团。')
+        .fontSize(12)
+        .lineHeight(19)
+        .fontColor(COL_MUTED)
+        .width('100%')
+        .margin({ top: 8 })
+
+      Text('社团名称')
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(COL_TEXT)
+        .width('100%')
+        .margin({ top: 16 })
+      TextInput({ placeholder: '例如：数据科学社', text: this.newClubName })
+        .width('100%')
+        .height(46)
+        .fontSize(14)
+        .fontColor(COL_TEXT)
+        .backgroundColor(COL_CARD)
+        .borderRadius(13)
+        .border({ width: 1, color: COL_LINE })
+        .padding({ left: 12, right: 12 })
+        .margin({ top: 8 })
+        .onChange((value: string) => {
+          this.newClubName = value;
+        })
+
+      Text('社团简介（选填）')
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(COL_TEXT)
+        .width('100%')
+        .margin({ top: 16 })
+      TextArea({ placeholder: '一两句话介绍这个社团', text: this.newClubIntro })
+        .width('100%')
+        .height(72)
+        .fontSize(14)
+        .fontColor(COL_TEXT)
+        .backgroundColor(COL_CARD)
+        .borderRadius(13)
+        .border({ width: 1, color: COL_LINE })
+        .padding(12)
+        .margin({ top: 8 })
+        .onChange((value: string) => {
+          this.newClubIntro = value;
+        })
+
+      Row() {
+        Text('主题色（可选）')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_TEXT)
+        Blank()
+        Text(this.newClubAccent)
+          .fontSize(11)
+          .fontColor(COL_MUTED)
+      }
+      .width('100%')
+      .margin({ top: 16 })
+      .alignItems(VerticalAlign.Center)
+      Row() {
+        ForEach(this.clubAccentOptions(), (color: string) => {
+          Text(this.newClubAccent === color ? '✓' : '')
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+            .width(34)
+            .height(34)
+            .backgroundColor(color)
+            .borderRadius(17)
+            .border({ width: this.newClubAccent === color ? 3 : 0, color: COL_TEXT })
+            .margin({ right: 12 })
+            .onClick(() => {
+              this.newClubAccent = color;
+            })
+        }, (color: string) => color + '_' + this.newClubAccent)
+      }
+      .width('100%')
+      .margin({ top: 8 })
+      .alignItems(VerticalAlign.Center)
+
+      Button(this.newClubBusy ? '正在创建…' : '创建社团')
+        .width('100%')
+        .height(48)
+        .backgroundColor(COL_PRIMARY)
+        .fontColor('#FFFFFF')
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .margin({ top: 16 })
+        .enabled(!this.newClubBusy)
+        .opacity(this.newClubBusy ? 0.5 : 1)
+        .onClick(() => {
+          this.submitCreateClub();
+        })
+    }
+    .width('100%')
+    .padding(18)
+    .backgroundColor(COL_CARD)
+    .borderRadius(20)
+    .border({ width: 1, color: COL_LINE })
+    .margin({ top: 18 })
   }
 
   @Builder StudentHomeView() {

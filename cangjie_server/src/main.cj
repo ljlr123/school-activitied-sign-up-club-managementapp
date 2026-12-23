@@ -121,6 +121,20 @@ func roleRank(role: String): Int64 {
     return -1
 }
 
+func isValidHexColor(value: String): Bool {
+    let bytes = value.toArray()
+    if (bytes.size != 7 || Int64(bytes[0]) != 35) {
+        return false
+    }
+    for (i in 1..bytes.size) {
+        let b = Int64(bytes[i])
+        if (!((b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102))) {
+            return false
+        }
+    }
+    return true
+}
+
 func sqlText(value: String): String {
     return "'" + value.replace("'", "''") + "'"
 }
@@ -1524,6 +1538,62 @@ class CampusService {
             return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
         }
     }
+
+    func createClub(actorId: String, name: String, intro: String, accent: String, now: Int64): Outcome {
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let actorRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(actorId)])
+            if (actorRole != "system_admin") {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "role_denied", "只有系统管理员可以创建社团")
+            }
+            let cleanName = name.trimAscii()
+            let cleanIntro = intro.trimAscii()
+            let cleanAccent = accent.trimAscii()
+            if (cleanName.size == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "club_name_empty", "请填写社团名称")
+            }
+            if (cleanName.size > 60) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "club_name_too_long", "社团名称最多 60 字节")
+            }
+            if (cleanIntro.size > 300) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "club_intro_too_long", "社团简介最多 300 字节")
+            }
+            var finalAccent = cleanAccent
+            if (finalAccent.size == 0) {
+                finalAccent = "#2F6BFF"
+            }
+            if (!isValidHexColor(finalAccent)) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "club_accent_invalid", "主题色需要是 #RRGGBB 格式")
+            }
+            var clubId = "club_" + randomHex(8)
+            var attempts = 0
+            while (this.db.queryIntBound("SELECT COUNT(*) FROM clubs WHERE club_id = ?", [textParam(clubId)]) > 0) {
+                attempts += 1
+                if (attempts >= 8) {
+                    this.db.exec("ROLLBACK")
+                    return Outcome(false, "internal_error", "社团编号生成失败，请重试")
+                }
+                clubId = "club_" + randomHex(8)
+            }
+            this.db.execBound("INSERT INTO clubs(club_id,name,intro,accent) VALUES(?,?,?,?)",
+                [textParam(clubId), textParam(cleanName), textParam(cleanIntro), textParam(finalAccent)])
+            this.auditEvent(actorId, "club_created", now)
+            this.db.exec("COMMIT")
+            return Outcome(true, "club_created", "社团已创建")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+        }
+    }
 }
 
 func routeRequest(request: String, service: CampusService): String {
@@ -1664,6 +1734,17 @@ func routeRequest(request: String, service: CampusService): String {
         }
         let result = service.changeClubAdmin(auth.userId, queryValue(query, "userId"),
             queryValue(query, "clubId"), action == "add", now)
+        if (!result.ok) {
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
+        }
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/admin/clubs" && method == "POST") {
+        if (auth.role != "system_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以创建社团"))
+        }
+        let result = service.createClub(auth.userId, queryValue(query, "name"),
+            queryValue(query, "intro"), queryValue(query, "accent"), now)
         if (!result.ok) {
             return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }
