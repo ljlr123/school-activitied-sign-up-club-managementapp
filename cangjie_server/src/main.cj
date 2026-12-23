@@ -1594,6 +1594,40 @@ class CampusService {
             return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
         }
     }
+
+    func dissolveClub(actorId: String, clubId: String, now: Int64): Outcome {
+        let cleanClubId = clubId.trimAscii()
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let actorRole = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(actorId)])
+            if (actorRole != "system_admin") {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "role_denied", "只有系统管理员可以解散社团")
+            }
+            let exists = this.db.queryIntBound("SELECT COUNT(*) FROM clubs WHERE club_id = ?", [textParam(cleanClubId)])
+            if (exists == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "club_missing", "社团不存在或已被解散")
+            }
+            let activityCount = this.db.queryIntBound("SELECT COUNT(*) FROM activities WHERE club_id = ?", [textParam(cleanClubId)])
+            let signupCount = this.db.queryIntBound("SELECT COUNT(*) FROM signups WHERE activity_id IN (SELECT activity_id FROM activities WHERE club_id = ?)", [textParam(cleanClubId)])
+            this.db.execBound("DELETE FROM signups WHERE activity_id IN (SELECT activity_id FROM activities WHERE club_id = ?)", [textParam(cleanClubId)])
+            this.db.execBound("DELETE FROM activities WHERE club_id = ?", [textParam(cleanClubId)])
+            this.db.execBound("DELETE FROM club_admins WHERE club_id = ?", [textParam(cleanClubId)])
+            this.db.execBound("DELETE FROM clubs WHERE club_id = ?", [textParam(cleanClubId)])
+            this.db.exec("UPDATE users SET role = 'student' WHERE role = 'club_admin' AND NOT EXISTS (SELECT 1 FROM club_admins ca WHERE ca.user_id = users.user_id)")
+            this.auditEvent(actorId, "club_dissolved", now)
+            this.db.exec("COMMIT")
+            return Outcome(true, "club_dissolved", "已解散社团，删除 " + activityCount.toString() + " 个活动、" + signupCount.toString() + " 条报名记录")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and return the public error.
+            }
+            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+        }
+    }
 }
 
 func routeRequest(request: String, service: CampusService): String {
@@ -1745,6 +1779,16 @@ func routeRequest(request: String, service: CampusService): String {
         }
         let result = service.createClub(auth.userId, queryValue(query, "name"),
             queryValue(query, "intro"), queryValue(query, "accent"), now)
+        if (!result.ok) {
+            return httpResponse(outcomeStatus(result), actionBody(result, ""))
+        }
+        return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/admin/clubs/dissolve" && method == "POST") {
+        if (auth.role != "system_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以解散社团"))
+        }
+        let result = service.dissolveClub(auth.userId, queryValue(query, "clubId"), now)
         if (!result.ok) {
             return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }

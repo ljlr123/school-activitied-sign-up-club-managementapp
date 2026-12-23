@@ -26,14 +26,14 @@ cangjie_server/data/campus.db（schema v3）
 - **严格等级继承**：`student` < `club_admin` < `system_admin`。高等角色拥有低等角色的全部能力，所以一个账号可以是“学生+社团管理员”，系统管理员账号可以同时行使三重职责。`users.role` 存最高等级，`roles` 是派生出的有效身份。
 - **学生能力**：所有有效等级都可报名、截止前取消、重新报名（被清退除外）；学生可自助注册；登录后默认进入活动广场。
 - **社团管理员**：`club_admins` 是多对多表，一个社团可以有多个管理员，一个账号也可管理多个社团。社团管理员的工作台能看到自己的全部管理社团；发布活动时必须选择目标社团，服务端校验只能选择明确委派的社团。可查看本社团名单。
-- **系统管理员**：自动拥有全部社团的社团管理员职责和学生能力，可代任意社团发布活动、查看名单、清退报名者；还在“系统管理”里管理账号最高角色与社团委派，并可创建新社团（名称、简介、可选主题色）。不是单独只显示重置页。
+- **系统管理员**：自动拥有全部社团的社团管理员职责和学生能力，可代任意社团发布活动、查看名单、清退报名者；还在“系统管理”里分为两层的 **人员管理**（社团管理员 / 一般人员）和 **社团管理**（已有社团 / 设立社团）。可设最高角色、管理社团任命、设立新社团并解散已有社团。不是单独只显示重置页。
 - **清退报名者**：本社团管理员或系统管理员可在活动开始前清退任意仍有效的报名；在名单行点“清退”后要再点一次“确认清退”。清退后立即释放名额，学生端“我的报名”显示“已清退”，活动详情按钮禁用。被清退者不能再次报名同一活动。
 - **会话**：登录成功签发随机 Bearer 令牌；App 用 Asset Store Kit 保存令牌，杀进程/重启 App 可以恢复登录。登出、过期（默认 7 天）、系统管理员重置后失效；角色/委派修改后已有会话在下一次请求立即按数据库最新权限判断。
 - **底部导航**：活动、我的报名、社团管理、系统管理四个主页面统一使用底栏，并按角色能力显示页签：学生只有“活动 / 我的报名”，社团管理员增加“社团管理”，系统管理员再增加“系统管理”。顶部角色切换按钮已移除；切换页签不会重新登录。
 - **安全基础**：密码 PBKDF2-HMAC-SHA256（600,000 次迭代、每用户随机盐）哈希；令牌只存 SHA-256 哈希；5 次连续密码错误锁定 15 分钟；审计事件不保存密码或令牌。
 - **重置演示数据**：只有系统管理员能重置；清空学生注册、活动、报名、角色委派、凭据和会话后恢复 3 个种子活动、种子社团管理员及初始演示账号密码。
 
-截图（多角色改版）：[账号登录](docs/screenshots/01-login.png) · [学生活动广场（两项底栏）](docs/screenshots/04-student-home.png) · [学生注册](docs/screenshots/13-register.png) · [社团管理员首页（三项底栏）](docs/screenshots/19-bottom-nav-club-admin.png) · [社团工作台（系统管理员视角，四项底栏）](docs/screenshots/02-leader-workbench.png) · [发布时选择所属社团](docs/screenshots/07-publish-form.png) · [带“清退”的报名名单](docs/screenshots/03-roster.png) · [确认清退](docs/screenshots/15-remove-confirm.png) · [清退后的名单](docs/screenshots/16-removed-roster.png) · [系统管理：角色与社团委派](docs/screenshots/14-admin-console.png) · [新建社团表单](docs/screenshots/20-create-club-form.png) · [创建后的社团工作台](docs/screenshots/21-club-created-workbench.png) · [被清退学生的“我的报名”](docs/screenshots/17-student-removed.png) · [被清退后的活动详情](docs/screenshots/18-removed-detail.png)。仍保留的旧阶段截图（报名成功、取消等）没有引用在本文的当前演示路径中。
+截图（多角色改版）：[账号登录](docs/screenshots/01-login.png) · [学生活动广场（两项底栏）](docs/screenshots/04-student-home.png) · [学生注册](docs/screenshots/13-register.png) · [社团管理员首页（三项底栏）](docs/screenshots/19-bottom-nav-club-admin.png) · [社团工作台（系统管理员视角，四项底栏）](docs/screenshots/02-leader-workbench.png) · [发布时选择所属社团](docs/screenshots/07-publish-form.png) · [带“清退”的报名名单](docs/screenshots/03-roster.png) · [确认清退](docs/screenshots/15-remove-confirm.png) · [清退后的名单](docs/screenshots/16-removed-roster.png) · [系统管理·人员管理](docs/screenshots/14-admin-console.png) · [人员查询](docs/screenshots/22-admin-people-query.png) · [社团管理·已有社团](docs/screenshots/23-admin-clubs.png) · [管理任命](docs/screenshots/24-admin-club-appointments.png) · [解散确认](docs/screenshots/25-admin-club-dissolve-confirm.png) · [设立社团表单](docs/screenshots/20-create-club-form.png) · [创建后的已有社团列表](docs/screenshots/26-admin-club-created.png) · [被清退学生的“我的报名”](docs/screenshots/17-student-removed.png) · [被清退后的活动详情](docs/screenshots/18-removed-detail.png)。仍保留的旧阶段截图（报名成功、取消等）没有引用在本文的当前演示路径中。
 
 ## 演示账号
 
@@ -45,7 +45,7 @@ cangjie_server/data/campus.db（schema v3）
 | `20241002` | 李同学 · `club_admin` | 学生 + 社团管理员；星火计算机协会 |
 | `20241003` | 周同学 · `club_admin` | 学生 + 社团管理员；光影摄影社 |
 | `20241004` | 赵同学 · `club_admin` | 学生 + 社团管理员；青年志愿者协会 |
-| `T0001` | 余老师 · `system_admin` | 学生 + 社团管理员 + 系统管理员；全部社团，角色管理、新建社团、重置 |
+| `T0001` | 余老师 · `system_admin` | 学生 + 社团管理员 + 系统管理员；全部社团，人员/社团管理、设立/解散社团、重置 |
 
 `seed_student_0..31` 是名单填充数据，没有登录凭据。学生也可以从登录页点“注册学生账号”创建自己的学生账号（学号唯一、密码至少 10 个字符），注册成功后自动登录，初始最高角色为 `student`。没有找回密码/修改密码/管理员建号功能；没有账号禁用和删除。
 
@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 - **仓库跟踪的仍是 unsigned HAP**：`deliverables/campus-hub-unsigned.hap`，供 HarmonyOS 模拟器使用；不能当作真机包。
 - 本机已用 `devecocli signature generate` 为当前工程生成自动调试签名：`app/build-profile.json5` 已写入本地签名配置，签名材料（`.p12/.csr/.cer/.p7b`）位于当前用户目录的 `.ohos\config` 下。这一步不需要安装 DevEco Studio GUI。
-- 已构建 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 638,366 字节），并在工作区复制为 `deliverables\campus-hub-signed-emulator.hap`。它是 **debug 签名**的调试包，不是发布包。
+- 已构建 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 734,887 字节），并在工作区复制为 `deliverables\campus-hub-signed-emulator.hap`。它是 **debug 签名**的调试包，不是发布包。
 - 官方 `hap-sign-tool` 已校验签名 HAP 的证书链和 Profile：`verify-app success`、`verify-profile success`；Profile 类型为 `debug`，有效期 2026-12-23 至 2027-12-23，包名 `com.example.campushub`。
 - **限制**：该 Profile 的 `device-ids` 只有当前模拟器 `127.0.0.1:5555` 的 UDID。它不是可用于任意真机的包，也没有在真机安装。用 `hdc install -r` 覆盖模拟器现有 unsigned 安装时返回 `install sign info inconsistent`；没有卸载重装，因此 signed 包的安装和签名后的 Asset Store Kit 行为尚未验证。
 - 要为真机签名，需要通过 USB 连接已开启调试的 HarmonyOS 手机，再在 `app` 目录重新执行 `devecocli signature generate --product default` 生成绑定该手机 UDID 的 Profile，然后重新 `scripts\build-app.ps1`；手动签名或正式发布仍需华为开发者账号的证书和 Profile。
@@ -96,8 +96,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 - 角色：`users.role` 存最高等级 `student` / `club_admin` / `system_admin`；有效等级自动继承。`club_admins(club_id, user_id, assigned_at, assigned_by)` 是多对多委派表，取代旧的单值 `users.club_id` 与 `clubs.leader_id`。`system_admin` 对所有社团隐式放行，`club_admin` 只能操作显式委派的社团。
 - 发布接口必须提交 `clubId`；只有社团管理员（已委派该社团）或系统管理员能通过，学生不能发布。名单/清退使用同一个 `canManageClub` 判断。管理员改角色/委派后，已有会话下一次请求立即按新权限判断。
 - 旧的无密码 `POST /api/login?userId=...` 已移除：该路径返回 404；普通业务接口忽略/不再读取 `userId`。系统管理接口的 `userId` 只是被管理账号参数，不是调用者身份。
-- 系统管理接口只允许系统管理员：可设置最高角色、添加/移除社团委派、创建新社团；禁止移除最后一个系统管理员；给社团管理员移除最后一个委派会自动降回学生；给学生的社团委派会自动提升为社团管理员。不能通过自助注册获得高于学生的角色。
-- 创建社团：`POST /api/admin/clubs` 仅系统管理员可用，提交 `name`、可选 `intro` 与 `#RRGGBB` 主题色；服务端生成唯一 `club_id` 写入 `clubs`，立即出现在 snapshot、系统管理员管理范围和后续委派/发布选项中。创建后当前不支持修改或删除社团。
+- 系统管理接口只允许系统管理员：可设置最高角色、添加/移除社团委派、设立新社团、解散社团；禁止移除最后一个系统管理员；给社团管理员移除最后一个委派会自动降回学生；给学生的社团委派会自动提升为社团管理员。不能通过自助注册获得高于学生的角色。
+- 创建社团：`POST /api/admin/clubs` 仅系统管理员可用，提交 `name`、可选 `intro` 与 `#RRGGBB` 主题色；服务端生成唯一 `club_id` 写入 `clubs`，立即出现在 snapshot、系统管理员管理范围和后续委派/发布选项中。
+- 解散社团：`POST /api/admin/clubs/dissolve?clubId=` 仅系统管理员可用；在一个事务中删除该社团的全部报名记录、活动、明确任命和社团本身，并把不再有任何委派的 `club_admin` 降回 `student`。页面必须显示影响数量并二次确认；操作不可恢复，不存在返回 `club_missing`，非系统管理员 403。社团不能改名/修改或恢复。
 - 清退：`POST /api/roster/remove?signupId=`，由系统管理员（任意社团）或该社团管理员执行；只允许活动开始前，且目标报名必须仍为 active。`signups.state` 增加 `removed`，记录 `removed_at`、`removed_by`，立即释放名额；`removed` 不能再次报名同一活动。普通取消/重新报名规则不变。
 - `POST /api/auth/register`、`login` 用 `application/x-www-form-urlencoded` 请求体传密码，不出现在 URL；密码规则 10–128 个字符、不得等于学号。学号 5–20 位数字且唯一。
 - 登录失败（含不存在的学号）统一返回“账号或密码不正确”；连续 5 次失败锁定 15 分钟。`CAMPUS_SESSION_TTL_HOURS` 可调会话时长（默认 168 小时）。
@@ -109,26 +110,27 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 ## 验证情况
 
-- `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs`：**24 项通过，0 失败**（业务回归 11 + 认证/迁移 7 + 多角色/清退/创建社团 6）。
+- `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs`：**25 项通过，0 失败**（业务回归 11 + 认证/迁移 7 + 多角色/清退/创建/解散社团 7）。
 - `node --test tests/campus-models.test.mjs`：**2 项通过，0 失败**。
-- `node scripts/verify-static.mjs`：**69 项检查通过**。
+- `node scripts/verify-static.mjs`：**70 项检查通过**。
 - `cjc` 1.0.5 编译服务成功：链接 `winsqlite3.lib` 与 `bcrypt.lib`；`devecocli build` 输出 `BUILD SUCCESSFUL`。
 - 模拟器上实际验证：系统管理员登录后同时看到学生活动、社团管理、系统管理；在系统管理里搜索王同学并添加“星火计算机协会”委派，数据库将其从学生升为社团管理员；管理员以系统管理员身份进入社团管理可见全部 3 个社团；发布页能选择目标社团；名单里对王同学点“清退”需二次确认，确认后名单 33→32、数据库 `state=removed` 且 `removed_by=u_admin`；王同学重新登录看到“已清退”和禁用的活动详情；被清退后不能再次报名。
 - 底部导航改版后重新构建并在模拟器验证：系统管理员显示四项“活动 / 我的报名 / 社团管理 / 系统管理”，社团管理员显示前三项，普通学生只显示前两项；在社团工作台、系统管理、我的报名之间切换正常且选中态正确。
 - 管理员创建社团验证：余老师在系统管理页填写名称“数据科学社”和简介并创建，界面提示“社团已创建”、表单清空；数据库 `clubs` 从 3 变 4，瞬间出现在系统管理员社团工作台“管理 4 个社团”。自动化还覆盖空名称、非法颜色、非管理员 403、创建后委派王同学并发布新社团活动。
+- 管理员界面分层与社团解散验证：`人员管理` 的“社团管理员”4 人（含系统管理员）、“一般人员”33 人，搜索 `20241001` 只剩王同学；`社团管理 > 已有社团` 显示 3 个社团及各自“已任命 1 人”状态，可按管理员查询。`设立社团` 创建“临时验证社团”后列表变 4 个且显示“尚未任命”；通过 `管理任命` 查询并任命王同学，状态变为“已任命 1 人”。点击“解散该社团”显示确认区（0 个活动、0 条报名、1 项任命），确认后社团回到 3 个、王同学角色回到 `student`；级联删除活动和报名由自动化覆盖。
 - 旧数据库迁移验证：v2 数据库升级到 v3 后旧角色映射为社团管理员、旧 `leader_id` 回填、原活动和报名保留、认证凭据可用于登录。
 - 更详细的命令结果、端到端步骤、修复的问题和未验证内容见 [docs/VERIFICATION.md](docs/VERIFICATION.md)；演示口径见 [docs/DEMO.md](docs/DEMO.md)。
 
 ## 当前边界
 
-**已实现**：HarmonyOS Stage App、账号密码登录、学生自助注册、PBKDF2 密码哈希、随机会话令牌、Bearer 认证、严格等级角色继承、多对多社团管理员、按社团授权发布/名单/清退、系统管理员角色与委派管理、系统管理员创建社团、报名清退、统一底部角色导航、登录失败锁定、审计事件、Asset Store Kit 令牌保存与会话恢复、系统管理员重置、SQLite 事务与部分唯一索引、HTTP 集成测试与模拟器联调。
+**已实现**：HarmonyOS Stage App、账号密码登录、学生自助注册、PBKDF2 密码哈希、随机会话令牌、Bearer 认证、严格等级角色继承、多对多社团管理员、按社团授权发布/名单/清退、系统管理员人员/社团分层管理、系统管理员创建社团与解散社团、报名清退、统一底部角色导航、登录失败锁定、审计事件、Asset Store Kit 令牌保存与会话恢复、系统管理员重置、SQLite 事务与部分唯一索引、HTTP 集成测试与模拟器联调。
 
 **没有实现 / 不能宣称**：
 
 - 没有 HTTPS/TLS、云部署、PostgreSQL/GaussDB、多实例、连接池、数据库迁移工具、备份、监控、限流中间件或生产级审计；
 - 服务仍是单线程顺序处理。集成测试中的“容量 1 的活动同时发 20 个 HTTP 请求恰好 1 个成功”是本机回归测试，不是 50 人压测或生产级并发保证；
 - 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、账号禁用/删除、管理员建号后台；
-- 没有撤销清退、清退理由/申诉/通知、签到、统计、导出、搜索筛选、上传或离线缓存；活动不能编辑/下架/删改；社团可以新建但不能修改/删除；
+- 没有撤销清退、清退理由/申诉/通知、签到、统计、导出、搜索筛选、上传或离线缓存；活动不能编辑/下架/删改；社团可以设立、任命管理员和解散，但不能改名/修改或恢复，解散会永久删除其活动和报名记录；
 - Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；如果在当前 unsigned 调试包或改签名后 ASSET 不可用，应用仍可登录但只能保持内存会话（会话恢复只在先前 unsigned 模拟器包上验证过，signed 包尚未安装验证）；
 - 没有在真机上安装或验证 HAP。已生成并校验绑定当前模拟器 UDID 的 debug signed HAP，但它不能当作通用真机包；未生成可用于任意真机的签名包。
 - 认证相关 SQL 使用参数绑定；旧业务 SQL 仍是转义字面量，尚未完成全量参数化重构。
@@ -140,7 +142,7 @@ app/
   AppScope/                                 应用级配置、图标、名称
   entry/src/main/ets/
     domain/CampusModels.ts                   接口类型 + 活动阶段展示函数（非业务规则源）
-    store/CampusStore.ets                    HTTP + Bearer + Asset Store Kit 会话、角色/委派/创建社团/清退调用
+    store/CampusStore.ets                    HTTP + Bearer + Asset Store Kit 会话、角色/委派/创建/解散/清退调用
     pages/Index.ets                          登录/注册/广场/详情/我的报名/社团工作台/发布/名单/系统管理
     entryability/EntryAbility.ets           启动并载入首页（init 中尝试恢复令牌）
   entry/src/main/module.json5               请求 ohos.permission.INTERNET

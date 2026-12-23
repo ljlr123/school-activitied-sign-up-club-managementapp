@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 - `student` < `club_admin` < `system_admin`。`users.role` 保存最高等级，有效身份由继承得到：社团管理员同时是学生，系统管理员同时是社团管理员和学生。
 - 学生：报名/取消自己的报名（所有有效等级都有此能力）。
 - 社团管理员：额外获得 `club_admins` 中明确委派社团的管理权。
-- 系统管理员：自动管理全部社团，能管理账号角色/委派、创建新社团、重置演示数据；不需要 `club_admins` 行。
+- 系统管理员：自动管理全部社团，能管理账号角色/委派、设立和解散社团、重置演示数据；不需要 `club_admins` 行。
 - `club_admins(club_id, user_id, assigned_at, assigned_by)` 是多对多关系：一个社团可以有多个管理员，一个账号也可管理多个社团；旧的单值 `users.club_id` / `clubs.leader_id` 不再使用。
 
 登录账号是 `users.student_id`。种子账号默认初始密码 `Campus@2026`，可用 `CAMPUS_SEED_PASSWORD` 在首次建库/重置前覆盖：
@@ -90,6 +90,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 | POST | `/api/admin/users/role?userId=&role=` | 更新最高角色后的 `snapshot`；仅系统管理员 |
 | POST | `/api/admin/clubs/admins?action=add|remove&clubId=&userId=` | 更新委派后的 `snapshot`；仅系统管理员 |
 | POST | `/api/admin/clubs?name=&intro=&accent=` | 创建社团后的 `snapshot`；仅系统管理员 |
+| POST | `/api/admin/clubs/dissolve?clubId=` | 解散社团后的 `snapshot`；仅系统管理员 |
 | POST | `/api/reset` | `{ok, code, message}`；仅系统管理员；清空并重建种子，所有会话失效 |
 
 `activityId` / `signupId` 是以 `act_` / `sign_` 开头的字符串。旧 `POST /api/login?userId=...` 返回 404；普通业务接口不再读取 `userId`。
@@ -115,7 +116,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 - `POST /api/admin/clubs` 的参数为 `name`、可选 `intro`、可选 `accent`（`#RRGGBB`，留空默认 `#2F6BFF`）。仅系统管理员可以调用。
 - `name` 去空白后不能为空、最多 60 字节；`intro` 最多 300 字节；颜色必须是 7 位十六进制色值，否则分别返回 `club_name_empty`、`club_name_too_long`、`club_intro_too_long`、`club_accent_invalid`（另 `role_denied` 为 403）。
 - 服务端用 CNG 随机的 16 位十六进制后缀生成唯一 `club_id`（格式 `club_<16位十六进制>`），插入 `clubs` 后返回 `code:"club_created"`。新社团立即进入所有 snapshot，系统管理员的 `managedClubIds` 自动包含它，`adminIds` 初始为空；随后可以在系统管理里委派社团管理员、在发布页选择它。
-- 不写 `club_admins` 初始行。创建后没有修改或删除社团接口；审计事件写 `club_created`。
+- 不写 `club_admins` 初始行。创建后没有改名/修改社团接口；审计事件写 `club_created`。
+
+### 解散社团规则
+
+- `POST /api/admin/clubs/dissolve?clubId=` 仅系统管理员可以调用。先查社团是否存在，不存在返回 `club_missing`；否则在同一 `BEGIN IMMEDIATE` 事务中删除该社团所有活动的报名（不区分 active/cancelled/removed）、所有活动、`club_admins` 明确任命、社团行。
+- 删除后把 `role='club_admin'` 且不再有任何 `club_admins` 委派的账号降为 `student`；系统管理员和其他仍管理其他社团的管理员不变。清理失败会整体回滚。
+- 成功返回 `code:"club_dissolved"` 和新 snapshot，消息含删除的活动数和报名记录数；写审计事件 `club_dissolved`。没有软删除、恢复、修改或改名社团的接口。
 
 ### snapshot
 
@@ -157,7 +164,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 - 密码学依赖 Windows CNG；SQLite 依赖 `winsqlite3.dll`；移植 Linux 需要替换链接和动态库。
 - 单线程请求循环，会话表/审计表没有清理任务，没有限流中间件、幂等键、请求体 JSON 解析、数据库迁移工具、备份或监控。
 - App 令牌仅使用 Asset Store Kit（当前 unsigned 调试包上实测可用）；令牌本身是 bearer 凭证，泄露即代表会话；不提供设备管理/多端登出。
-- 没有撤销清退/申诉/通知，没有账号删除/禁用/创建后台、社团增删、活动编辑/审核；没有消息、统计、签到、导出、搜索或上传功能。
+- 没有撤销清退/申诉/通知，没有账号删除/禁用/创建后台、社团改名/修改/恢复、活动编辑/审核；没有消息、统计、签到、导出、搜索或上传功能。
 - 20 请求测试不是压测，不能宣称“50 人并发通过”或“0 超卖由云数据库集群保证”。
 
 ## 测试
@@ -173,5 +180,5 @@ node scripts/verify-static.mjs
 
 - `http-api.test.mjs`（11 项）：业务回归、发布、名单、并发、唯一索引、重置、持久化。
 - `auth-security.test.mjs`（7 项）：只存密码/令牌哈希、401/旧登录/冒用身份、错误密码与锁定、注册、登出/过期、仅系统管理员重置、v2→v3 迁移。
-- `roles-removal.test.mjs`（6 项）：严格等级继承与多社团管理、发布目标社团授权、角色/委派管理与最后系统管理员、名单与清退授权、清退时间窗/再报名限制、系统管理员创建社团及其委派/发布链路。
-- 合计 **24 项通过**；另有 `verify-static.mjs` **69 项检查**。测试均带实际 PBKDF2（600,000 次），耗时主要为哈希计算，不是性能基准。
+- `roles-removal.test.mjs`（7 项）：严格等级继承与多社团管理、发布目标社团授权、角色/委派管理与最后系统管理员、名单与清退授权、清退时间窗/再报名限制、系统管理员创建社团及其委派/发布链路、解散社团的级联删除与角色降级。
+- 合计 **25 项通过**；另有 `verify-static.mjs` **70 项检查**。测试均带实际 PBKDF2（600,000 次），耗时主要为哈希计算，不是性能基准。

@@ -133,6 +133,14 @@ struct Index {
   @State adminSelectedUserId: string = '';
   @State adminBusy: boolean = false;
   @State adminRevision: number = 0;
+  @State adminSection: string = 'people';
+  @State peopleGroup: string = 'club_admin';
+  @State clubSection: string = 'existing';
+  @State clubQuery: string = '';
+  @State clubAdminQuery: string = '';
+  @State managingClubId: string = '';
+  @State pendingDissolveClubId: string = '';
+  @State clubActionBusy: boolean = false;
   @State newClubName: string = '';
   @State newClubIntro: string = '';
   @State newClubAccent: string = '#2F6BFF';
@@ -379,6 +387,14 @@ struct Index {
     this.refreshAll();
     this.adminQuery = '';
     this.adminSelectedUserId = '';
+    this.adminSection = 'people';
+    this.peopleGroup = 'club_admin';
+    this.clubSection = 'existing';
+    this.clubQuery = '';
+    this.clubAdminQuery = '';
+    this.managingClubId = '';
+    this.pendingDissolveClubId = '';
+    this.clubActionBusy = false;
     this.newClubName = '';
     this.newClubIntro = '';
     this.newClubAccent = '#2F6BFF';
@@ -545,12 +561,185 @@ struct Index {
     return ['#2F6BFF', '#F08A3C', '#12A57A', '#7C5CFC', '#D94A64'];
   }
 
+  adminTextMatches(text: string, keyword: string): boolean {
+    return text.toLowerCase().indexOf(keyword) >= 0;
+  }
+
+  userHasRole(user: User, role: string): boolean {
+    for (let i = 0; i < user.roles.length; i++) {
+      if (user.roles[i] === role) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  setAdminSection(section: string): void {
+    this.adminSection = section;
+    this.adminSelectedUserId = '';
+    this.managingClubId = '';
+    this.pendingDissolveClubId = '';
+    this.clubAdminQuery = '';
+  }
+
+  setPeopleGroup(group: string): void {
+    this.peopleGroup = group;
+    this.adminSelectedUserId = '';
+  }
+
+  setClubSection(section: string): void {
+    this.clubSection = section;
+    this.managingClubId = '';
+    this.pendingDissolveClubId = '';
+    this.clubAdminQuery = '';
+  }
+
+  adminVisibleUsers(): User[] {
+    const keyword = this.adminQuery.trim().toLowerCase();
+    const result: User[] = [];
+    for (let i = 0; i < this.adminUsers.length; i++) {
+      const user = this.adminUsers[i];
+      const inGroup = this.peopleGroup === 'club_admin'
+        ? this.userHasRole(user, 'club_admin')
+        : user.role === 'student';
+      if (!inGroup) {
+        continue;
+      }
+      if (keyword.length > 0 && !this.adminTextMatches(user.name, keyword) &&
+        !this.adminTextMatches(user.studentId, keyword) && !this.adminTextMatches(user.college, keyword)) {
+        continue;
+      }
+      result.push(user);
+    }
+    return result;
+  }
+
+  adminUserById(userId: string): User | null {
+    for (let i = 0; i < this.adminUsers.length; i++) {
+      if (this.adminUsers[i].id === userId) {
+        return this.adminUsers[i];
+      }
+    }
+    return null;
+  }
+
+  adminUserLabel(userId: string): string {
+    const user = this.adminUserById(userId);
+    return user === null ? userId : user.name + ' · ' + user.studentId;
+  }
+
+  adminClubManagers(club: Club): string {
+    let summary = '';
+    for (let i = 0; i < club.adminIds.length; i++) {
+      if (summary.length > 0) {
+        summary += '、';
+      }
+      summary += this.adminUserLabel(club.adminIds[i]);
+    }
+    return summary.length > 0 ? summary : '尚未任命';
+  }
+
+  adminVisibleClubs(): Club[] {
+    const keyword = this.clubQuery.trim().toLowerCase();
+    const result: Club[] = [];
+    for (let i = 0; i < this.managedClubs.length; i++) {
+      const club = this.managedClubs[i];
+      if (keyword.length === 0 || this.adminTextMatches(club.name, keyword) ||
+        this.adminTextMatches(club.intro, keyword) ||
+        this.adminTextMatches(this.adminClubManagers(club), keyword)) {
+        result.push(club);
+      }
+    }
+    return result;
+  }
+
+  clubAppointmentCandidates(club: Club): User[] {
+    const keyword = this.clubAdminQuery.trim().toLowerCase();
+    const result: User[] = [];
+    for (let i = 0; i < this.adminUsers.length; i++) {
+      const user = this.adminUsers[i];
+      if (user.role === 'system_admin') {
+        continue;
+      }
+      let assigned = false;
+      for (let j = 0; j < club.adminIds.length; j++) {
+        if (club.adminIds[j] === user.id) {
+          assigned = true;
+        }
+      }
+      if (assigned) {
+        continue;
+      }
+      if (keyword.length > 0 && !this.adminTextMatches(user.name, keyword) &&
+        !this.adminTextMatches(user.studentId, keyword) && !this.adminTextMatches(user.college, keyword)) {
+        continue;
+      }
+      result.push(user);
+    }
+    return result;
+  }
+
+  clubActivityCount(clubId: string): number {
+    let count = 0;
+    for (let i = 0; i < this.activities.length; i++) {
+      if (this.activities[i].clubId === clubId) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  toggleManagingClub(clubId: string): void {
+    this.managingClubId = this.managingClubId === clubId ? '' : clubId;
+    this.pendingDissolveClubId = '';
+    this.clubAdminQuery = '';
+  }
+
+  requestDissolveClub(clubId: string): void {
+    this.pendingDissolveClubId = clubId;
+    if (this.managingClubId === clubId) {
+      this.managingClubId = '';
+      this.clubAdminQuery = '';
+    }
+  }
+
+  cancelDissolveClub(): void {
+    this.pendingDissolveClubId = '';
+  }
+
+  async assignClubAdminForClub(clubId: string, userId: string, add: boolean): Promise<void> {
+    if (this.clubActionBusy) {
+      return;
+    }
+    this.clubActionBusy = true;
+    const result = await campusStore.assignClubAdmin(clubId, userId, add);
+    this.clubActionBusy = false;
+    await this.finishAdminAction(result);
+  }
+
+  async dissolveClubById(clubId: string): Promise<void> {
+    if (this.clubActionBusy) {
+      return;
+    }
+    this.clubActionBusy = true;
+    const result = await campusStore.dissolveClub(clubId);
+    this.clubActionBusy = false;
+    if (result.ok) {
+      this.pendingDissolveClubId = '';
+      this.managingClubId = '';
+      this.clubAdminQuery = '';
+      this.clubQuery = '';
+      this.adminSelectedUserId = '';
+    }
+    await this.finishAdminAction(result);
+  }
+
   async loadAdminUsers(): Promise<void> {
     if (this.adminBusy) {
       return;
     }
     this.adminBusy = true;
-    const result = await campusStore.listAdminUsers(this.adminQuery.trim());
+    const result = await campusStore.listAdminUsers('');
     this.adminBusy = false;
     if (result.code === 'session_invalid') {
       this.handleSessionInvalid();
@@ -678,6 +867,11 @@ struct Index {
     this.nowMs = Date.now();
     this.syncUser();
     this.refreshAll();
+    this.clubSection = 'existing';
+    this.clubQuery = '';
+    this.managingClubId = '';
+    this.pendingDissolveClubId = '';
+    await this.loadAdminUsers();
     this.showFeedback(result.message, false);
   }
 
@@ -1333,91 +1527,23 @@ struct Index {
             .fontWeight(FontWeight.Bold)
             .fontColor(COL_TEXT)
             .width('100%')
-          Text('账号角色与社团管理员 · ' + this.currentName)
+          Text('人员与社团管理 · ' + this.currentName)
             .fontSize(13)
             .fontColor(COL_MUTED)
             .width('100%')
             .margin({ top: 12 })
 
-          Column() {
-            Text('账号角色管理')
-              .fontSize(18)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(COL_TEXT)
-              .width('100%')
-            Text('按学号或姓名查找账号，再设置最高角色或委派社团。')
-              .fontSize(12)
-              .lineHeight(19)
-              .fontColor(COL_MUTED)
-              .width('100%')
-              .margin({ top: 8 })
-            Row() {
-              TextInput({ placeholder: '学号或姓名', text: this.adminQuery })
-                .layoutWeight(1)
-                .height(46)
-                .fontSize(14)
-                .fontColor(COL_TEXT)
-                .backgroundColor(COL_CARD)
-                .borderRadius(13)
-                .border({ width: 1, color: COL_LINE })
-                .padding({ left: 12, right: 12 })
-                .onChange((value: string) => {
-                  this.adminQuery = value;
-                })
-              Button('搜索')
-                .height(46)
-                .width(72)
-                .margin({ left: 8 })
-                .backgroundColor(COL_PRIMARY)
-                .fontColor('#FFFFFF')
-                .fontSize(13)
-                .fontWeight(FontWeight.Bold)
-                .enabled(!this.adminBusy)
-                .onClick(() => {
-                  this.loadAdminUsers();
-                })
-            }
-            .width('100%')
-            .margin({ top: 14 })
-            .alignItems(VerticalAlign.Center)
-          }
-          .width('100%')
-          .padding(18)
-          .backgroundColor(COL_CARD)
-          .borderRadius(20)
-          .border({ width: 1, color: COL_LINE })
-          .margin({ top: 22 })
-
-          this.AdminCreateClubCard()
-
-          if (this.adminSelectedUserId.length > 0) {
-            this.AdminEditCard()
-          }
-
           Row() {
-            Text('账号列表')
-              .fontSize(18)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(COL_TEXT)
-            Blank()
-            Text(this.adminBusy ? '加载中…' : ('共 ' + this.adminUsers.length.toString() + ' 个账号'))
-              .fontSize(12)
-              .fontColor(COL_MUTED)
+            this.AdminSectionTab('people', '人员管理')
+            this.AdminSectionTab('clubs', '社团管理')
           }
           .width('100%')
-          .margin({ top: 24, bottom: 4 })
-          .alignItems(VerticalAlign.Center)
+          .margin({ top: 20 })
 
-          if (this.adminUsers.length === 0) {
-            Text(this.adminBusy ? '正在加载账号…' : '没有找到匹配的账号。')
-              .fontSize(13)
-              .fontColor(COL_MUTED)
-              .width('100%')
-              .padding({ top: 16, bottom: 16 })
+          if (this.adminSection === 'people') {
+            this.AdminPeoplePanel()
           } else {
-            ForEach(this.adminUsers, (user: User) => {
-              this.AdminUserCard(user)
-            }, (user: User) => user.id + '_' + this.adminRevision.toString())
+            this.AdminClubsPanel()
           }
 
           Column() {
@@ -1426,7 +1552,7 @@ struct Index {
               .fontWeight(FontWeight.Bold)
               .fontColor(COL_TEXT)
               .width('100%')
-            Text('重置会清空学生注册、活动、报名、角色委派以及登录会话，然后恢复为 3 个种子活动、初始演示账号和种子社团管理员。')
+            Text('重置会清空学生注册、活动、报名、角色委派和新社团，然后恢复为 3 个种子活动、3 个种子社团、初始演示账号和种子社团管理员。')
               .fontSize(14)
               .lineHeight(22)
               .fontColor(COL_BODY)
@@ -1471,6 +1597,471 @@ struct Index {
     .layoutWeight(1)
   }
 
+  @Builder AdminSectionTab(tabKey: string, label: string) {
+    Text(label)
+      .fontSize(16)
+      .fontWeight(this.adminSection === tabKey ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.adminSection === tabKey ? '#FFFFFF' : COL_PRIMARY)
+      .textAlign(TextAlign.Center)
+      .padding({ top: 12, bottom: 12 })
+      .backgroundColor(this.adminSection === tabKey ? COL_PRIMARY : COL_SOFT)
+      .borderRadius(14)
+      .layoutWeight(1)
+      .margin({ left: 3, right: 3 })
+      .onClick(() => {
+        this.setAdminSection(tabKey);
+      })
+  }
+
+  @Builder AdminPeopleGroupTab(groupKey: string, label: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.peopleGroup === groupKey ? FontWeight.Bold : FontWeight.Regular)
+      .fontColor(this.peopleGroup === groupKey ? COL_PRIMARY : COL_MUTED)
+      .textAlign(TextAlign.Center)
+      .padding({ top: 9, bottom: 9 })
+      .backgroundColor(this.peopleGroup === groupKey ? COL_SOFT : COL_CARD)
+      .border({ width: 1, color: this.peopleGroup === groupKey ? COL_PRIMARY : COL_LINE })
+      .borderRadius(12)
+      .layoutWeight(1)
+      .margin({ left: 3, right: 3 })
+      .onClick(() => {
+        this.setPeopleGroup(groupKey);
+      })
+  }
+
+  @Builder AdminClubsSubTab(sectionKey: string, label: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.clubSection === sectionKey ? FontWeight.Bold : FontWeight.Regular)
+      .fontColor(this.clubSection === sectionKey ? COL_PRIMARY : COL_MUTED)
+      .textAlign(TextAlign.Center)
+      .padding({ top: 9, bottom: 9 })
+      .backgroundColor(this.clubSection === sectionKey ? COL_SOFT : COL_CARD)
+      .border({ width: 1, color: this.clubSection === sectionKey ? COL_PRIMARY : COL_LINE })
+      .borderRadius(12)
+      .layoutWeight(1)
+      .margin({ left: 3, right: 3 })
+      .onClick(() => {
+        this.setClubSection(sectionKey);
+      })
+  }
+
+  @Builder AdminPeoplePanel() {
+    Column() {
+      Row() {
+        this.AdminPeopleGroupTab('club_admin', '社团管理员')
+        this.AdminPeopleGroupTab('student', '一般人员')
+      }
+      .width('100%')
+
+      Text(this.peopleGroup === 'club_admin'
+        ? '有效身份包含社团管理员，系统管理员也归入本组；可设置最高角色或查看社团委派。'
+        : '有效身份仅为学生的账号；可设置最高角色或查看社团委派。')
+        .fontSize(12)
+        .lineHeight(19)
+        .fontColor(COL_MUTED)
+        .width('100%')
+        .margin({ top: 10 })
+
+      Row() {
+        TextInput({ placeholder: '查询姓名、学号或学院', text: this.adminQuery })
+          .layoutWeight(1)
+          .height(46)
+          .fontSize(14)
+          .fontColor(COL_TEXT)
+          .backgroundColor(COL_CARD)
+          .borderRadius(13)
+          .border({ width: 1, color: COL_LINE })
+          .padding({ left: 12, right: 12 })
+          .onChange((value: string) => {
+            this.adminQuery = value;
+            this.adminSelectedUserId = '';
+          })
+        Button('查询')
+          .height(46)
+          .width(72)
+          .margin({ left: 8 })
+          .backgroundColor(COL_PRIMARY)
+          .fontColor('#FFFFFF')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .enabled(!this.adminBusy)
+          .onClick(() => {
+            this.adminRevision++;
+          })
+      }
+      .width('100%')
+      .margin({ top: 14 })
+      .alignItems(VerticalAlign.Center)
+
+      Row() {
+        Text(this.peopleGroup === 'club_admin' ? '社团管理员' : '一般人员')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(COL_TEXT)
+        Blank()
+        Text(this.adminBusy && this.adminUsers.length === 0
+          ? '加载中…'
+          : ('共 ' + this.adminVisibleUsers().length.toString() + ' 人'))
+          .fontSize(12)
+          .fontColor(COL_MUTED)
+      }
+      .width('100%')
+      .margin({ top: 20, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.adminBusy && this.adminUsers.length === 0) {
+        Text('正在加载账号…')
+          .fontSize(13)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .padding({ top: 16, bottom: 16 })
+      } else if (this.adminVisibleUsers().length === 0) {
+        Text('没有找到匹配的账号。')
+          .fontSize(13)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .padding({ top: 16, bottom: 16 })
+      } else {
+        ForEach(this.adminVisibleUsers(), (user: User) => {
+          this.AdminUserCard(user)
+        }, (user: User) => user.id + '_' + this.adminRevision.toString() + '_' + user.role +
+          '_' + (this.adminSelectedUserId === user.id ? 'open' : 'closed'))
+      }
+
+      if (this.adminSelectedUserId.length > 0) {
+        this.AdminEditCard()
+      }
+    }
+    .width('100%')
+    .margin({ top: 16 })
+  }
+
+  @Builder AdminClubsPanel() {
+    Column() {
+      Row() {
+        this.AdminClubsSubTab('existing', '已有社团')
+        this.AdminClubsSubTab('create', '设立社团')
+      }
+      .width('100%')
+
+      if (this.clubSection === 'existing') {
+        this.AdminExistingClubsSection()
+      } else {
+        this.AdminCreateClubCard()
+      }
+
+      Text('系统管理员自动管理全部社团，不计入社团的明确任命人数。')
+        .fontSize(12)
+        .lineHeight(19)
+        .fontColor(COL_MUTED)
+        .width('100%')
+        .margin({ top: 14 })
+    }
+    .width('100%')
+    .margin({ top: 16 })
+  }
+
+  @Builder AdminExistingClubsSection() {
+    Column() {
+      Row() {
+        TextInput({ placeholder: '查询社团、简介或管理员', text: this.clubQuery })
+          .layoutWeight(1)
+          .height(46)
+          .fontSize(14)
+          .fontColor(COL_TEXT)
+          .backgroundColor(COL_CARD)
+          .borderRadius(13)
+          .border({ width: 1, color: COL_LINE })
+          .padding({ left: 12, right: 12 })
+          .onChange((value: string) => {
+            this.clubQuery = value;
+          })
+        Button('查询')
+          .height(46)
+          .width(72)
+          .margin({ left: 8 })
+          .backgroundColor(COL_PRIMARY)
+          .fontColor('#FFFFFF')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .enabled(!this.adminBusy)
+          .onClick(() => {
+            this.loadAdminUsers();
+          })
+      }
+      .width('100%')
+      .margin({ top: 14 })
+      .alignItems(VerticalAlign.Center)
+
+      Row() {
+        Text('已有社团')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(COL_TEXT)
+        Blank()
+        Text(this.adminBusy ? '加载中…' : ('共 ' + this.adminVisibleClubs().length.toString() + ' 个社团'))
+          .fontSize(12)
+          .fontColor(COL_MUTED)
+      }
+      .width('100%')
+      .margin({ top: 20, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.adminVisibleClubs().length === 0) {
+        Text('没有找到匹配的社团。')
+          .fontSize(13)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .padding({ top: 16, bottom: 16 })
+      } else {
+        ForEach(this.adminVisibleClubs(), (club: Club) => {
+          this.AdminClubCard(club)
+        }, (club: Club) => club.id + '_' + this.revision.toString() + '_' + this.adminRevision.toString() +
+          '_' + this.managingClubId + '_' + this.pendingDissolveClubId + '_' + this.clubActionBusy.toString())
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder AdminClubCard(club: Club) {
+    Column() {
+      Row() {
+        Text(club.name)
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(COL_TEXT)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(club.adminIds.length > 0 ? ('已任命 ' + club.adminIds.length.toString() + ' 人') : '尚未任命')
+          .fontSize(11)
+          .fontColor(club.adminIds.length > 0 ? COL_GREEN : COL_MUTED)
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .backgroundColor(club.adminIds.length > 0 ? COL_GREEN_SOFT : COL_SOFT)
+          .borderRadius(8)
+          .margin({ left: 8 })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Text(club.intro.length > 0 ? club.intro : '暂无简介')
+        .fontSize(12)
+        .lineHeight(19)
+        .fontColor(COL_BODY)
+        .width('100%')
+        .margin({ top: 8 })
+      Text('明确任命：' + this.adminClubManagers(club))
+        .fontSize(12)
+        .fontColor(COL_MUTED)
+        .width('100%')
+        .margin({ top: 6 })
+
+      Row() {
+        Text(this.managingClubId === club.id ? '收起任命' : '管理任命')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_PRIMARY)
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .backgroundColor(COL_SOFT)
+          .borderRadius(10)
+          .enabled(!this.clubActionBusy)
+          .onClick(() => {
+            this.toggleManagingClub(club.id);
+          })
+        Text('解散该社团')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#B42318')
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .backgroundColor('#FEF3F2')
+          .borderRadius(10)
+          .margin({ left: 8 })
+          .enabled(!this.clubActionBusy)
+          .onClick(() => {
+            this.requestDissolveClub(club.id);
+          })
+      }
+      .width('100%')
+      .margin({ top: 12 })
+      .alignItems(VerticalAlign.Center)
+
+      if (this.managingClubId === club.id) {
+        this.AdminClubAppointmentPanel(club)
+      }
+      if (this.pendingDissolveClubId === club.id) {
+        this.AdminClubDissolveConfirm(club)
+      }
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(COL_CARD)
+    .borderRadius(18)
+    .border({ width: 1, color: COL_LINE })
+    .margin({ top: 12 })
+  }
+
+  @Builder AdminClubAppointmentPanel(club: Club) {
+    Column() {
+      Text('已任命管理员')
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(COL_TEXT)
+        .width('100%')
+      if (club.adminIds.length === 0) {
+        Text('尚未任命。')
+          .fontSize(12)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .margin({ top: 6 })
+      } else {
+        ForEach(club.adminIds, (userId: string) => {
+          Row() {
+            Text(this.adminUserLabel(userId))
+              .fontSize(13)
+              .fontColor(COL_TEXT)
+              .layoutWeight(1)
+            Text('解除任命')
+              .fontSize(12)
+              .fontColor('#B42318')
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .backgroundColor('#FEF3F2')
+              .borderRadius(9)
+              .enabled(!this.clubActionBusy)
+              .onClick(() => {
+                this.assignClubAdminForClub(club.id, userId, false);
+              })
+          }
+          .width('100%')
+          .margin({ top: 8 })
+          .alignItems(VerticalAlign.Center)
+        }, (userId: string) => club.id + '_' + userId + '_' + this.adminRevision.toString() +
+          '_' + this.clubActionBusy.toString())
+      }
+
+      Text('任命新管理员')
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(COL_TEXT)
+        .width('100%')
+        .margin({ top: 14 })
+      TextInput({ placeholder: '查询姓名、学号或学院', text: this.clubAdminQuery })
+        .width('100%')
+        .height(42)
+        .fontSize(13)
+        .fontColor(COL_TEXT)
+        .backgroundColor(COL_CARD)
+        .borderRadius(12)
+        .border({ width: 1, color: COL_LINE })
+        .padding({ left: 12, right: 12 })
+        .margin({ top: 8 })
+        .onChange((value: string) => {
+          this.clubAdminQuery = value;
+        })
+
+      if (this.clubAdminQuery.trim().length === 0) {
+        Text('输入姓名或学号查询可任命账号。')
+          .fontSize(12)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .margin({ top: 8 })
+      } else if (this.clubAppointmentCandidates(club).length === 0) {
+        Text('没有可任命的匹配账号。')
+          .fontSize(12)
+          .fontColor(COL_MUTED)
+          .width('100%')
+          .margin({ top: 8 })
+      } else {
+        ForEach(this.clubAppointmentCandidates(club), (user: User) => {
+          Row() {
+            Column() {
+              Text(user.name + ' · ' + user.studentId)
+                .fontSize(13)
+                .fontColor(COL_TEXT)
+              Text(user.college + ' · ' + this.roleLabel(user.role))
+                .fontSize(11)
+                .fontColor(COL_MUTED)
+                .margin({ top: 3 })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Text('任命')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(COL_PRIMARY)
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .backgroundColor(COL_SOFT)
+              .borderRadius(10)
+              .enabled(!this.clubActionBusy)
+              .onClick(() => {
+                this.assignClubAdminForClub(club.id, user.id, true);
+              })
+          }
+          .width('100%')
+          .margin({ top: 8 })
+          .alignItems(VerticalAlign.Center)
+        }, (user: User) => club.id + '_' + user.id + '_' + this.adminRevision.toString() +
+          '_' + this.clubActionBusy.toString())
+      }
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor('#F8FAFF')
+    .borderRadius(14)
+    .margin({ top: 12 })
+  }
+
+  @Builder AdminClubDissolveConfirm(club: Club) {
+    Column() {
+      Text('确认解散“' + club.name + '”？')
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#B42318')
+        .width('100%')
+      Text('将同时删除该社团的 ' + this.clubActivityCount(club.id).toString() +
+        ' 个活动、全部报名记录（含已取消和已清退）和 ' + club.adminIds.length.toString() +
+        ' 项管理员任命，且不可恢复。')
+        .fontSize(12)
+        .lineHeight(19)
+        .fontColor(COL_BODY)
+        .width('100%')
+        .margin({ top: 8 })
+      Row() {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(COL_CARD)
+          .fontColor(COL_BODY)
+          .fontSize(13)
+          .enabled(!this.clubActionBusy)
+          .margin({ right: 8 })
+          .onClick(() => {
+            this.cancelDissolveClub();
+          })
+        Button(this.clubActionBusy ? '正在解散…' : '确认解散')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor('#B42318')
+          .fontColor('#FFFFFF')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .enabled(!this.clubActionBusy)
+          .opacity(this.clubActionBusy ? 0.5 : 1)
+          .onClick(() => {
+            this.dissolveClubById(club.id);
+          })
+      }
+      .width('100%')
+      .margin({ top: 12 })
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor('#FEF3F2')
+    .borderRadius(14)
+    .border({ width: 1, color: '#FECDCA' })
+    .margin({ top: 12 })
+  }
   @Builder AdminUserCard(user: User) {
     Row() {
       Column() {
@@ -1604,12 +2195,12 @@ struct Index {
 
   @Builder AdminCreateClubCard() {
     Column() {
-      Text('新建社团')
+      Text('设立社团')
         .fontSize(18)
         .fontWeight(FontWeight.Bold)
         .fontColor(COL_TEXT)
         .width('100%')
-      Text('系统管理员可以创建新的校园社团；创建后会出现在社团管理、角色委派和发布社团选项中。当前不支持修改或删除社团。')
+      Text('系统管理员可以设立新的校园社团；创建后会出现在已有社团、角色委派和发布社团选项中。设立后可管理任命，也可解散该社团。')
         .fontSize(12)
         .lineHeight(19)
         .fontColor(COL_MUTED)

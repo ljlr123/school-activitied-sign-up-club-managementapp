@@ -415,3 +415,86 @@ test('system admin creates a club that is immediately available for delegation a
   const newActivity = published.data.snapshot.activities.find((activity) => activity.title === '新社团第一场活动');
   assert.equal(newActivity.clubId, created.id);
 });
+
+test('system admin dissolves a club and cascades its activities, signups and appointments', async () => {
+  const wang = await login('u_wang');
+  const li = await login('u_li');
+  const admin = await login('u_admin');
+
+  for (const token of [wang.token, li.token]) {
+    const denied = await raw('/api/admin/clubs/dissolve?' + params({ clubId: 'club_cs' }),
+      { method: 'POST', token });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.data.code, 'role_denied');
+  }
+  const stillThere = await raw('/api/snapshot', { token: admin.token });
+  assert.ok(stillThere.data.snapshot.clubs.some((club) => club.id === 'club_cs'));
+
+  const missing = await raw('/api/admin/clubs/dissolve?' + params({ clubId: 'club_not_exists' }),
+    { method: 'POST', token: admin.token });
+  assert.equal(missing.data.ok, false);
+  assert.equal(missing.data.code, 'club_missing');
+
+  const created = await raw('/api/admin/clubs?' + params({
+    name: '待解散社团', intro: '用于验证级联清理', accent: '#D94A64'
+  }), { method: 'POST', token: admin.token });
+  const club = created.data.snapshot.clubs.find((item) => item.name === '待解散社团');
+  assert.ok(club);
+
+  for (const userId of ['u_wang', 'u_li']) {
+    const assigned = await raw('/api/admin/clubs/admins?' + params({
+      action: 'add', clubId: club.id, userId
+    }), { method: 'POST', token: admin.token });
+    assert.equal(assigned.data.ok, true);
+  }
+  const published = await raw('/api/publish?' + params({
+    clubId: club.id, title: '待解散活动', location: '体育馆', capacity: '10'
+  }), { method: 'POST', token: wang.token });
+  assert.equal(published.data.ok, true);
+  const activity = published.data.snapshot.activities.find((item) => item.title === '待解散活动');
+
+  const firstSignup = await raw('/api/signup?' + params({ activityId: activity.id }),
+    { method: 'POST', token: wang.token });
+  let entry = firstSignup.data.snapshot.mySignups.find((item) => item.activityId === activity.id);
+  const cancelled = await raw('/api/cancel?' + params({ activityId: activity.id }),
+    { method: 'POST', token: wang.token });
+  assert.equal(cancelled.data.ok, true);
+  const secondSignup = await raw('/api/signup?' + params({ activityId: activity.id }),
+    { method: 'POST', token: wang.token });
+  entry = secondSignup.data.snapshot.mySignups.find((item) => item.activityId === activity.id);
+
+  const roster = await raw('/api/roster?' + params({ activityId: activity.id }), { token: admin.token });
+  const activeSignup = roster.data.roster.find((item) => item.userId === 'u_wang');
+  const removed = await raw('/api/roster/remove?' + params({ signupId: activeSignup.signupId }),
+    { method: 'POST', token: admin.token });
+  assert.equal(removed.data.code, 'removed');
+  assert.equal(entry.userId, 'u_wang');
+  assert.equal(dbHandle.prepare('SELECT COUNT(*) AS n FROM signups WHERE activity_id = ?').get(Number(activity.id.slice(4))).n, 2);
+
+  const dissolved = await raw('/api/admin/clubs/dissolve?' + params({ clubId: club.id }),
+    { method: 'POST', token: admin.token });
+  assert.equal(dissolved.status, 200);
+  assert.equal(dissolved.data.ok, true);
+  assert.equal(dissolved.data.code, 'club_dissolved');
+  assert.equal(dissolved.data.snapshot.clubs.some((item) => item.id === club.id), false);
+  assert.equal(dissolved.data.snapshot.activities.some((item) => item.id === activity.id), false);
+  assert.equal(dissolved.data.snapshot.user.managedClubIds.includes(club.id), false);
+
+  assert.equal(dbHandle.prepare('SELECT COUNT(*) AS n FROM clubs WHERE club_id = ?').get(club.id).n, 0);
+  assert.equal(dbHandle.prepare('SELECT COUNT(*) AS n FROM activities WHERE activity_id = ?').get(Number(activity.id.slice(4))).n, 0);
+  assert.equal(dbHandle.prepare('SELECT COUNT(*) AS n FROM signups WHERE activity_id = ?').get(Number(activity.id.slice(4))).n, 0);
+  assert.equal(dbHandle.prepare('SELECT COUNT(*) AS n FROM club_admins WHERE club_id = ?').get(club.id).n, 0);
+  assert.equal(dbHandle.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE event = 'club_dissolved'").get().n, 1);
+
+  const wangAfter = await raw('/api/snapshot', { token: wang.token });
+  assert.equal(wangAfter.data.snapshot.user.role, 'student');
+  assert.deepEqual(wangAfter.data.snapshot.user.managedClubIds, []);
+  const liAfter = await raw('/api/snapshot', { token: li.token });
+  assert.equal(liAfter.data.snapshot.user.role, 'club_admin');
+  assert.deepEqual(liAfter.data.snapshot.user.managedClubIds, ['club_cs']);
+
+  const again = await raw('/api/admin/clubs/dissolve?' + params({ clubId: club.id }),
+    { method: 'POST', token: admin.token });
+  assert.equal(again.data.ok, false);
+  assert.equal(again.data.code, 'club_missing');
+});

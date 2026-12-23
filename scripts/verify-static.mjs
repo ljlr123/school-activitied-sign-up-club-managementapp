@@ -231,6 +231,9 @@ if (fs.existsSync(serverSource)) {
   check(text.includes('func createClub(') && text.includes('func isValidHexColor(') &&
     text.includes('club_created') && text.includes('"/api/admin/clubs"'),
     '仓颉服务没有系统管理员创建社团接口或主题色校验');
+  check(text.includes('func dissolveClub(') && text.includes('club_dissolved') &&
+    text.includes('/api/admin/clubs/dissolve') && text.includes('DELETE FROM signups'),
+    '仓颉服务没有系统管理员解散社团接口或级联清理');
 }
 
 if (problems.length === 0) {

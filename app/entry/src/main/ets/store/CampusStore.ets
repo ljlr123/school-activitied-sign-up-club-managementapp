@@ -490,6 +490,18 @@ class CampusStoreImpl {
       return this.networkError();
     }
   }
+
+  async dissolveClub(clubId: string): Promise<OpResult> {
+    try {
+      const route = '/api/admin/clubs/dissolve?clubId=' + encodeURIComponent(clubId);
+      const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      this.applySnapshot(parsed);
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
+    }
+  }
 }
 
 export const campusStore: CampusStoreImpl = new CampusStoreImpl();
