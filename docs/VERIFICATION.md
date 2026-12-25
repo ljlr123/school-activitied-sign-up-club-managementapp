@@ -17,14 +17,14 @@
 | App 构建 | `devecocli build` / `run-app.ps1` | `BUILD SUCCESSFUL`；`App installed successfully`；`start ability successfully` |
 | 设备→主机端口映射 | `hdc.exe -t 127.0.0.1:5555 rport tcp:18080 tcp:18080` | 映射存在；`[Reverse]` |
 | 自动签名生成（本机） | 在 `app` 目录执行 `devecocli signature generate --product default` | 成功；写入 `app/build-profile.json5`，生成 `.p12/.csr/.cer/.p7b` |
-| 签名包构建与校验 | `scripts/build-app.ps1`；`hap-sign-tool.jar verify-app` / `verify-profile` | 生成 `entry-default-signed.hap`（本轮 788,788 字节）；`verify-app success`、`verifiedPassed=True` |
+| 签名包构建与校验 | `scripts/build-app.ps1`；`hap-sign-tool.jar verify-app` / `verify-profile` | 生成 `entry-default-signed.hap`（本轮 823,857 字节）；`verify-app success`、`verifiedPassed=True` |
 
 产物：`cangjie_server\build\campus_server.exe`、`app\entry\build\default\outputs\default\entry-default-unsigned.hap`（unsigned，模拟器可装）。本轮另生成了绑定当前模拟器 UDID 的 debug signed HAP（见下节）；没有真机签名材料或真机包。机器码仅在本机工具链生成和验证。
 
 ## 签名包与真机状态（2026-12-23 补充）
 
 - 本机 `devecocli auth status` 已登录华为开发者账号且团队有效；在 `app` 目录执行 `devecocli signature generate --product default` 成功，自动写入本机 `app/build-profile.json5` 的 `signingConfigs`，签名材料位于当前用户目录 `.ohos\config`。该配置是未提交的本地改动，含本机签名信息，不应提交或推送。
-- 构建产出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 788,788 字节，SHA-256 `1B14A53700DDAB2A88CFB625F0CB6C5B9FAE86EE71C869D1CEC8B5D611071CD9`），并复制为 `deliverables\campus-hub-signed-emulator.hap`（`*.hap` 被 gitignore，不进入 Git/源码 zip）。
+- 构建产出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 823,857 字节，SHA-256 `D25C0B697F44D47EFD5AB3D52A0D0957C58FD84D832E0B20969C6DABD0C6FFB7`），并复制为 `deliverables\campus-hub-signed-emulator.hap`（`*.hap` 被 gitignore，不进入 Git/源码 zip）。
 - 官方 `hap-sign-tool.jar verify-app`：`verify-app success`；`verify-profile`：`verifiedPassed=True`。Profile 类型为 `debug`，包名 `com.example.campushub`，有效期 2026-12-23 至 2027-12-23。
 - Profile 的 `debug-info.device-ids` 只有 1 项；用 `hdc shell bm get --udid` 取到的当前模拟器 `127.0.0.1:5555` UDID 与该值一致。**这个 signed HAP 是绑定模拟器的调试签名包，不是通用真机包。**
 - 尝试 `hdc -t 127.0.0.1:5555 install -r entry-default-signed.hap` 时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`（模拟器上已有 unsigned 安装，签名信息不一致）；没有执行卸载重装。因此 signed HAP 的安装、启动、签名后 Asset Store Kit 会话恢复都**未验证**，当前模拟器仍保留原 unsigned 安装。
@@ -71,7 +71,7 @@
 9. 早前在认证版构建上还验证过学生表单注册、错误密码提示、401 后清除 token、重置后旧会话失效、App 强停恢复；本轮 26 项自动化中继续覆盖注册/401/登出/过期/重置。最终再执行系统管理员重置并强停重启 App：工作库回到种子状态（37 用户、0 会话、3 活动、3 条种子社团委派、56 条种子有效报名），App 回登录页并提示旧会话已失效。
 10. **底部导航改版后**：重新构建并安装新 unsigned HAP（`hdc install -r` 成功）。系统管理员首页底部显示“活动 / 我的报名 / 社团管理 / 系统管理”四项，顶部原角色入口已消失；依次点底栏“社团管理”“系统管理”“我的报名”再回“活动”，页面均切换且高亮正确，四个主页面底部都保留导航。以社团管理员 `20241002` 登录只显示前三项；以普通学生 `20241001` 登录只显示“活动 / 我的报名”两项。截图：[社团管理员首页](screenshots/19-bottom-nav-club-admin.png)、[学生活动广场](screenshots/04-student-home.png)、[社团工作台](screenshots/02-leader-workbench.png)、[系统管理](screenshots/14-admin-console.png)。
 11. **管理员界面分层与社团解散改版后**：重新构建并安装 unsigned HAP。系统管理显示 `人员管理` / `社团管理` 两个一级页签；人员管理有“社团管理员 / 一般人员”，查询 `20241001` 后 33 人中只剩王同学。社团管理有“已有社团 / 设立社团”；已有社团 3 个，每个显示任命状态，查 `李同学` 只剩星火计算机协会（[已有社团](screenshots/23-admin-clubs.png)）。在“设立社团”输入“临时验证社团”和简介“用于界面验收”，默认蓝色主题，创建后提示“社团已创建”并回到已有社团（共 4 个，新社团“尚未任命”；[设立社团表单](screenshots/20-create-club-form.png)）。对新社团点“管理任命”，查询 `20241001` 得到王同学，确认候选显示“计算机学院 · 学生”，点“任命”提示“已添加社团管理员”，卡片变“已任命 1 人”，数据库 `club_admins` 写入且 `u_wang.role=club_admin`（[管理任命](screenshots/24-admin-club-appointments.png)）。点“解散该社团”，确认区显示 0 个活动、0 条报名、1 项任命；再点“确认解散”提示已解散，数据库社团数 4→3、王同学回到 `student`、其任命清空、写入 `club_dissolved` 审计（[解散确认](screenshots/25-admin-club-dissolve-confirm.png)）。另有自动化覆盖含活动和历史报名时的级联清理。
-12. **历史报名查询改版后**：重新构建安装 unsigned HAP；系统管理员从系统管理点“历史报名查询”进入页面，默认显示全部 56 条（[全部历史报名](screenshots/29-signup-history-all.png)）。通过接口让王同学对程序设计大赛完成“报名→取消→再次报名→被清退”后，在查询框输入“王同学”并点查询，显示 2 条历史：一条已清退（显示报名/清退时间和操作人余老师），一条已取消（显示取消时间），状态和操作信息与数据库一致（[管理员历史报名查询](screenshots/27-admin-signup-history.png)）。点“已取消”筛选后只剩 1 条、选中态正确。切换到社团管理员李同学，从社团工作台点“历史报名查询”，只显示 34 条星火计算机协会记录（[社团管理员历史查询](screenshots/28-club-admin-signup-history.png)）；页面返回键回到系统管理/社团工作台。最后重置演示库回到干净种子。
+12. **历史报名两级改版后**：重新构建并安装 unsigned HAP。系统管理员从系统管理点“历史报名查询”进入一级“历史活动”页：按开始时间倒序显示“迎新志愿服务、程序设计大赛、秋日校园摄影展”3 个活动，每张卡有“查询报名”（[历史活动列表](screenshots/29-signup-history-all.png)）。输入“摄影”查询后只剩秋日校园摄影展 1 个；点“查询报名”进入二级页，标题和副标题显示秋日校园摄影展、光影摄影社，只列该活动的 24 条记录；点返回后回到一级页且“摄影”筛选保留。再通过接口让王同学对程序设计大赛完成“报名→取消→再次报名→被清退”后，点程序设计大赛的“查询报名”：二级页显示 34 条，前两条依次为已清退（显示报名/清退时间和操作人余老师）与已取消（显示取消时间）（[程序设计大赛报名记录](screenshots/27-admin-signup-history.png)）；点“已取消”筛选后只剩 1 条。切换到社团管理员李同学，从社团工作台进同一入口：一级页只显示被委派的程序设计大赛（[社团管理员历史活动](screenshots/28-club-admin-signup-history.png)），进入二级页也只列该活动；一级页返回社团工作台。最后重置演示库回到干净种子。
 
 ## 已知事实与修复记录
 
@@ -91,7 +91,7 @@
 - 50 人及以上的真实并发、压力、延迟/吞吐基准；多进程 SQLite 共享；幂等键；
 - 密码找回/修改密码、强制改密、MFA/验证码、短信/邮箱核验；账号禁用/删除、管理员建号后台；
 - 系统管理 UI 实际操作了人员分类/搜索、社团查询、设立社团（默认主题色）、以社团为中心的任命、解散确认；解除任命、自定义主题色、权限卡里的设置/移除角色与委派按钮、最后系统管理员保护、降级规则由自动化接口覆盖，未逐一点 UI；解散时带活动和历史报名的数据库级联由自动化覆盖，未在 UI 逐个点击确认；
-- 历史报名查询 UI 实际操作了系统管理员全量加载、姓名查询、状态筛选、社团管理员视角、返回；按活动 ID 的精确筛选、各字段组合筛选、跨社团越权与完整分页截断没有 UI 逐项点击，由自动化接口测试覆盖；“管理员可用”是界面提示，最终权限仍以服务端 403 校验为准；
+- 历史报名查询 UI 实际操作了管理员的活动列表、按“摄影”筛选活动、按活动进入二级记录页、二级页“已取消”状态筛选、两级返回和社团管理员视角；二级页的姓名/学号查询沿用同页查询框和自动化覆盖，按活动 ID 的精确筛选、各字段组合筛选、跨社团越权与完整分页截断由自动化接口测试覆盖；“管理员可用”是界面提示，最终权限仍以服务端 403 校验为准；
 - 清退理由/撤销清退/申诉/通知，因为未实现；
 - 服务停止/断网/弱网/超时时的完整 UI 恢复演练（代码有 catch/提示，自动化覆盖 HTTP 401，但未做真实网络故障演练）；
 - 离线缓存、深色模式、无障碍、分屏/悬浮窗；

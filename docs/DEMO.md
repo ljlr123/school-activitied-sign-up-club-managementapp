@@ -1,6 +1,6 @@
 # 2 分钟现场演示与答辩口径
 
-截图：[账号登录](screenshots/01-login.png) · [学生活动广场](screenshots/04-student-home.png) · [学生注册](screenshots/13-register.png) · [社团工作台（系统管理员视角）](screenshots/02-leader-workbench.png) · [发布时选择所属社团](screenshots/07-publish-form.png) · [带“清退”的名单](screenshots/03-roster.png) · [确认清退](screenshots/15-remove-confirm.png) · [清退后的名单](screenshots/16-removed-roster.png) · [系统管理·人员管理](screenshots/14-admin-console.png) · [人员查询](screenshots/22-admin-people-query.png) · [已有社团](screenshots/23-admin-clubs.png) · [管理任命](screenshots/24-admin-club-appointments.png) · [解散确认](screenshots/25-admin-club-dissolve-confirm.png) · [设立社团表单](screenshots/20-create-club-form.png) · [管理员历史报名查询](screenshots/27-admin-signup-history.png) · [社团管理员历史查询](screenshots/28-club-admin-signup-history.png) · [全部历史报名](screenshots/29-signup-history-all.png) · [被清退学生的“我的报名”](screenshots/17-student-removed.png) · [被清退后的活动详情](screenshots/18-removed-detail.png)
+截图：[账号登录](screenshots/01-login.png) · [学生活动广场](screenshots/04-student-home.png) · [学生注册](screenshots/13-register.png) · [社团工作台（系统管理员视角）](screenshots/02-leader-workbench.png) · [发布时选择所属社团](screenshots/07-publish-form.png) · [带“清退”的名单](screenshots/03-roster.png) · [确认清退](screenshots/15-remove-confirm.png) · [清退后的名单](screenshots/16-removed-roster.png) · [系统管理·人员管理](screenshots/14-admin-console.png) · [人员查询](screenshots/22-admin-people-query.png) · [已有社团](screenshots/23-admin-clubs.png) · [管理任命](screenshots/24-admin-club-appointments.png) · [解散确认](screenshots/25-admin-club-dissolve-confirm.png) · [设立社团表单](screenshots/20-create-club-form.png) · [历史活动列表](screenshots/29-signup-history-all.png) · [程序设计大赛报名记录](screenshots/27-admin-signup-history.png) · [社团管理员历史活动](screenshots/28-club-admin-signup-history.png) · [被清退学生的“我的报名”](screenshots/17-student-removed.png) · [被清退后的活动详情](screenshots/18-removed-detail.png)
 
 ## 先记住三句话
 
@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1
    - 这里也可以演示把某账号设为 `system_admin`，或移除委派。
    - 社团管理 → 设立社团：填写名称、简介和主题色（默认蓝色）后点“创建社团”，提示“社团已创建”，页面回到已有社团并显示新社团“尚未任命”。
    - 已有社团支持查询、`管理任命` 和 `解散该社团`。`管理任命` 可按姓名/学号查询并任命或解除任命；`解散该社团` 会显示将删除的活动数、报名记录和任命数量，确认后永久删除该社团的全部活动、报名记录和任命。当前不支持改名、修改或恢复社团。
-   - 系统管理页的“历史报名查询”可按姓名、学号、活动、社团搜索，并按已报名/已取消/已清退筛选；同一学生的多次报名会分别列出。社团管理员从社团工作台进入同一查询页，只能看被委派社团的记录。
+   - 系统管理页的“历史报名查询”先展示历史活动列表（可按活动/社团搜索）；点某个活动的“查询报名”进入二级页，只查看这个活动的报名人员，可按姓名/学号查询和按已报名/已取消/已清退筛选；同一学生的多次报名会分别列出。社团管理员从社团工作台进入同一入口，只能看被委派社团的活动和记录。
 
 3. **社团管理员只能管理所属社团**
    - 切回李同学（`20241002`）→ 学生首页有“社团管理”，进入后“我的管理范围”只有星火计算机协会。
