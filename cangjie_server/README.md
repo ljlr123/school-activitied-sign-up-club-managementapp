@@ -86,6 +86,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 | POST | `/api/publish?clubId=&title=&location=&summary=&capacity=` | 发布后的 `snapshot`；`clubId` 必填 |
 | GET | `/api/roster?activityId=` | `{ok, code, message, roster:[...]}`；仅本社团管理员/系统管理员 |
 | POST | `/api/roster/remove?signupId=` | 清退后的 `snapshot`；仅本社团管理员/系统管理员 |
+| GET | `/api/signup-history?query=&state=&activityId=` | `{ok, code, message, records:[...]}`；仅管理员，按管理社团范围过滤 |
 | GET | `/api/admin/users?query=` | `{ok, code, message, users:[...]}`；仅系统管理员 |
 | POST | `/api/admin/users/role?userId=&role=` | 更新最高角色后的 `snapshot`；仅系统管理员 |
 | POST | `/api/admin/clubs/admins?action=add|remove&clubId=&userId=` | 更新委派后的 `snapshot`；仅系统管理员 |
@@ -123,6 +124,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 - `POST /api/admin/clubs/dissolve?clubId=` 仅系统管理员可以调用。先查社团是否存在，不存在返回 `club_missing`；否则在同一 `BEGIN IMMEDIATE` 事务中删除该社团所有活动的报名（不区分 active/cancelled/removed）、所有活动、`club_admins` 明确任命、社团行。
 - 删除后把 `role='club_admin'` 且不再有任何 `club_admins` 委派的账号降为 `student`；系统管理员和其他仍管理其他社团的管理员不变。清理失败会整体回滚。
 - 成功返回 `code:"club_dissolved"` 和新 snapshot，消息含删除的活动数和报名记录数；写审计事件 `club_dissolved`。没有软删除、恢复、修改或改名社团的接口。
+
+### 历史报名查询规则
+
+- `GET /api/signup-history` 允许 `system_admin` / `club_admin`；普通学生 403 `role_denied`。系统管理员查全部社团，社团管理员只能查 `club_admins` 中被委派的社团，其他社团的活动 ID 不会返回记录。
+- 可选参数：`query` 对姓名、学号、活动名、社团名做模糊匹配；`state` 可空或为 `active` / `cancelled` / `removed`，其他值 400 `bad_request`；`activityId` 可精确过滤。参数只读，不改变报名。
+- 返回 `records` 中每条记录含 `signupId, activityId, activityTitle, clubId, clubName, userId, name, studentId, college, state, createdAt, cancelledAt, removedAt, removedBy, removedByName, checkedIn`。同一用户同一活动的每次报名各占一行，按 `created_at DESC, signup_id DESC` 排序；返回全部匹配行，没有分页。
 
 ### snapshot
 
@@ -164,7 +171,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 - 密码学依赖 Windows CNG；SQLite 依赖 `winsqlite3.dll`；移植 Linux 需要替换链接和动态库。
 - 单线程请求循环，会话表/审计表没有清理任务，没有限流中间件、幂等键、请求体 JSON 解析、数据库迁移工具、备份或监控。
 - App 令牌仅使用 Asset Store Kit（当前 unsigned 调试包上实测可用）；令牌本身是 bearer 凭证，泄露即代表会话；不提供设备管理/多端登出。
-- 没有撤销清退/申诉/通知，没有账号删除/禁用/创建后台、社团改名/修改/恢复、活动编辑/审核；没有消息、统计、签到、导出、搜索或上传功能。
+- 没有撤销清退/申诉/通知，没有账号删除/禁用/创建后台、社团改名/修改/恢复、活动编辑/审核；历史报名无分页/导出、不能恢复报名；没有消息、统计、签到、上传功能。
 - 20 请求测试不是压测，不能宣称“50 人并发通过”或“0 超卖由云数据库集群保证”。
 
 ## 测试
@@ -180,5 +187,5 @@ node scripts/verify-static.mjs
 
 - `http-api.test.mjs`（11 项）：业务回归、发布、名单、并发、唯一索引、重置、持久化。
 - `auth-security.test.mjs`（7 项）：只存密码/令牌哈希、401/旧登录/冒用身份、错误密码与锁定、注册、登出/过期、仅系统管理员重置、v2→v3 迁移。
-- `roles-removal.test.mjs`（7 项）：严格等级继承与多社团管理、发布目标社团授权、角色/委派管理与最后系统管理员、名单与清退授权、清退时间窗/再报名限制、系统管理员创建社团及其委派/发布链路、解散社团的级联删除与角色降级。
-- 合计 **25 项通过**；另有 `verify-static.mjs` **70 项检查**。测试均带实际 PBKDF2（600,000 次），耗时主要为哈希计算，不是性能基准。
+- `roles-removal.test.mjs`（8 项）：严格等级继承与多社团管理、发布目标社团授权、角色/委派管理与最后系统管理员、名单与清退授权、清退时间窗/再报名限制、系统管理员创建社团及其委派/发布链路、解散社团的级联删除与角色降级、管理员历史报名查询的权限/范围/筛选/多次报名流水。
+- 合计 **26 项通过**；另有 `verify-static.mjs` **71 项检查**。测试均带实际 PBKDF2（600,000 次），耗时主要为哈希计算，不是性能基准。

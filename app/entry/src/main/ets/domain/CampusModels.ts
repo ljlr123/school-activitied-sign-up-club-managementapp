@@ -68,6 +68,25 @@ export interface RosterEntry {
   checkedIn: boolean;
 }
 
+export interface SignupHistoryEntry {
+  signupId: string;
+  activityId: string;
+  activityTitle: string;
+  clubId: string;
+  clubName: string;
+  userId: string;
+  name: string;
+  studentId: string;
+  college: string;
+  state: SignupState;
+  createdAt: number;
+  cancelledAt: number;
+  removedAt: number;
+  removedBy: string;
+  removedByName: string;
+  checkedIn: boolean;
+}
+
 export function activityPhase(activity: Activity, now: number): ActivityPhase {
   if (activity.state === 'draft') {
     return 'draft';

@@ -498,3 +498,109 @@ test('system admin dissolves a club and cascades its activities, signups and app
   assert.equal(again.data.ok, false);
   assert.equal(again.data.code, 'club_missing');
 });
+
+test('admins query signup history with club scope, filters and multiple signup attempts', async () => {
+  const wang = await login('u_wang');
+  const li = await login('u_li');
+  const admin = await login('u_admin');
+  const program = activityByTitle(wang.snapshot, '程序设计大赛');
+  const photo = activityByTitle(wang.snapshot, '秋日校园摄影展');
+
+  const forbidden = await raw('/api/signup-history', { token: wang.token });
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.data.code, 'role_denied');
+
+  const allAdmin = await raw('/api/signup-history', { token: admin.token });
+  assert.equal(allAdmin.status, 200);
+  assert.equal(allAdmin.data.ok, true);
+  assert.equal(allAdmin.data.records.length,
+    dbHandle.prepare('SELECT COUNT(*) AS n FROM signups').get().n);
+  assert.ok(new Set(allAdmin.data.records.map((item) => item.clubId)).size > 1);
+
+  const scoped = await raw('/api/signup-history', { token: li.token });
+  assert.equal(scoped.data.ok, true);
+  assert.ok(scoped.data.records.length > 0);
+  assert.equal(scoped.data.records.every((item) => item.clubId === 'club_cs'), true);
+  const outside = await raw('/api/signup-history?' + params({ activityId: photo.id }), { token: li.token });
+  assert.deepEqual(outside.data.records, []);
+  const outsideAdmin = await raw('/api/signup-history?' + params({ activityId: photo.id }), { token: admin.token });
+  assert.ok(outsideAdmin.data.records.length > 0);
+  assert.equal(outsideAdmin.data.records.every((item) => item.activityId === photo.id), true);
+
+  const invalidState = await raw('/api/signup-history?' + params({ state: 'bogus' }), { token: admin.token });
+  assert.equal(invalidState.status, 400);
+  assert.equal(invalidState.data.code, 'bad_request');
+
+  const filter = { query: '20241001', activityId: program.id };
+  const before = await raw('/api/signup-history?' + params(filter), { token: admin.token });
+  const baseline = before.data.records;
+  const baselineCounts = {
+    active: baseline.filter((item) => item.state === 'active').length,
+    cancelled: baseline.filter((item) => item.state === 'cancelled').length,
+    removed: baseline.filter((item) => item.state === 'removed').length
+  };
+
+  const signed = await raw('/api/signup?' + params({ activityId: program.id }),
+    { method: 'POST', token: wang.token });
+  assert.equal(signed.data.ok, true);
+  const firstEntry = signed.data.snapshot.mySignups.find((item) => item.activityId === program.id);
+  const active = await raw('/api/signup-history?' + params(filter), { token: admin.token });
+  assert.equal(active.data.records.length, baseline.length + 1);
+  assert.equal(active.data.records.filter((item) => item.state === 'active').length, baselineCounts.active + 1);
+
+  const cancelled = await raw('/api/cancel?' + params({ activityId: program.id }),
+    { method: 'POST', token: wang.token });
+  assert.equal(cancelled.data.ok, true);
+  const afterCancel = await raw('/api/signup-history?' + params(filter), { token: admin.token });
+  const cancelledRow = afterCancel.data.records.find((item) => item.signupId === firstEntry.id);
+  assert.equal(cancelledRow.state, 'cancelled');
+  assert.ok(cancelledRow.cancelledAt > 0);
+  assert.equal(afterCancel.data.records.length, baseline.length + 1);
+  assert.equal(afterCancel.data.records.filter((item) => item.state === 'cancelled').length,
+    baselineCounts.cancelled + 1);
+
+  const secondSignup = await raw('/api/signup?' + params({ activityId: program.id }),
+    { method: 'POST', token: wang.token });
+  assert.equal(secondSignup.data.ok, true);
+  const secondEntry = secondSignup.data.snapshot.mySignups.find((item) => item.activityId === program.id);
+  assert.notEqual(secondEntry.id, firstEntry.id);
+  const twoRows = await raw('/api/signup-history?' + params(filter), { token: admin.token });
+  assert.equal(twoRows.data.records.length, baseline.length + 2);
+  assert.equal(twoRows.data.records.filter((item) => item.state === 'active').length, baselineCounts.active + 1);
+  assert.equal(twoRows.data.records.filter((item) => item.state === 'cancelled').length,
+    baselineCounts.cancelled + 1);
+
+  const roster = await raw('/api/roster?' + params({ activityId: program.id }), { token: admin.token });
+  const activeSignup = roster.data.roster.find((item) => item.userId === 'u_wang');
+  assert.equal(activeSignup.signupId, secondEntry.id);
+  const removed = await raw('/api/roster/remove?' + params({ signupId: activeSignup.signupId }),
+    { method: 'POST', token: admin.token });
+  assert.equal(removed.data.code, 'removed');
+
+  const afterRemove = await raw('/api/signup-history?' + params(filter), { token: admin.token });
+  assert.equal(afterRemove.data.records.length, baseline.length + 2);
+  const removedRow = afterRemove.data.records.find((item) => item.signupId === activeSignup.signupId);
+  assert.equal(removedRow.state, 'removed');
+  assert.ok(removedRow.removedAt > 0);
+  assert.equal(removedRow.removedBy, 'u_admin');
+  assert.equal(removedRow.removedByName, '余老师');
+  assert.equal(removedRow.checkedIn, false);
+  assert.equal(removedRow.activityTitle, '程序设计大赛');
+  assert.equal(removedRow.clubName, '星火计算机协会');
+  assert.equal(removedRow.name, '王同学');
+  assert.equal(removedRow.studentId, '20241001');
+  assert.equal(afterRemove.data.records[0].signupId, activeSignup.signupId);
+  assert.equal(afterRemove.data.records.filter((item) => item.state === 'removed').length,
+    baselineCounts.removed + 1);
+
+  const nameFiltered = await raw('/api/signup-history?' + params({
+    query: '王同学', activityId: program.id, state: 'cancelled'
+  }), { token: admin.token });
+  assert.ok(nameFiltered.data.records.length >= 1);
+  assert.equal(nameFiltered.data.records.every((item) => item.state === 'cancelled' && item.name === '王同学'), true);
+  const none = await raw('/api/signup-history?' + params({ query: '不存在的关键词_xyz' }), { token: admin.token });
+  assert.deepEqual(none.data.records, []);
+
+  const finalAll = await raw('/api/signup-history', { token: admin.token });
+  assert.equal(finalAll.data.records.length, dbHandle.prepare('SELECT COUNT(*) AS n FROM signups').get().n);
+});

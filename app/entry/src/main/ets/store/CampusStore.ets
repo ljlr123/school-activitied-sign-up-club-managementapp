@@ -1,6 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { asset } from '@kit.AssetStoreKit';
-import { Activity, Club, CreateResult, OpResult, RosterEntry, Signup, User } from '../domain/CampusModels';
+import { Activity, Club, CreateResult, OpResult, RosterEntry, Signup, SignupHistoryEntry, User } from '../domain/CampusModels';
 
 // The emulator reaches the host service through hdc rport tcp:18080 tcp:18080.
 const SERVER_BASE: string = 'http://127.0.0.1:18080';
@@ -29,6 +29,7 @@ interface ApiResponse {
   snapshot?: CampusSnapshot;
   roster?: RosterEntry[];
   users?: User[];
+  records?: SignupHistoryEntry[];
 }
 
 interface RosterResult {
@@ -43,6 +44,13 @@ export interface AdminUsersResult {
   code: string;
   message: string;
   users: User[];
+}
+
+export interface SignupHistoryResult {
+  ok: boolean;
+  code: string;
+  message: string;
+  records: SignupHistoryEntry[];
 }
 
 interface HttpReply {
@@ -500,6 +508,22 @@ class CampusStoreImpl {
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
     } catch (error) {
       return this.networkError();
+    }
+  }
+
+  async listSignupHistory(query: string, state: string, activityId: string): Promise<SignupHistoryResult> {
+    try {
+      const route = '/api/signup-history?query=' + encodeURIComponent(query) +
+        '&state=' + encodeURIComponent(state) +
+        '&activityId=' + encodeURIComponent(activityId);
+      const reply = await this.requestRaw(route, http.RequestMethod.GET, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      if (parsed.ok && parsed.records !== undefined) {
+        return { ok: true, code: parsed.code, message: parsed.message, records: parsed.records };
+      }
+      return { ok: false, code: parsed.code, message: parsed.message, records: [] };
+    } catch (error) {
+      return { ok: false, code: 'network_error', message: '连接服务失败，请确认服务已启动', records: [] };
     }
   }
 }

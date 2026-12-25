@@ -1,5 +1,5 @@
 import { campusStore } from '../store/CampusStore';
-import { Activity, ActivityPhase, Club, OpResult, RosterEntry, Signup, User, activityPhase } from '../domain/CampusModels';
+import { Activity, ActivityPhase, Club, OpResult, RosterEntry, Signup, SignupHistoryEntry, User, activityPhase } from '../domain/CampusModels';
 
 const COL_BG: string = '#F4F6FB';
 const COL_CARD: string = '#FFFFFF';
@@ -141,6 +141,12 @@ struct Index {
   @State managingClubId: string = '';
   @State pendingDissolveClubId: string = '';
   @State clubActionBusy: boolean = false;
+  @State historyQuery: string = '';
+  @State historyState: string = '';
+  @State historyRecords: SignupHistoryEntry[] = [];
+  @State historyLoading: boolean = false;
+  @State historyLoaded: boolean = false;
+  @State historyOrigin: string = 'manage';
   @State newClubName: string = '';
   @State newClubIntro: string = '';
   @State newClubAccent: string = '#2F6BFF';
@@ -196,6 +202,8 @@ struct Index {
         this.RegisterView()
       } else if (this.page === 'admin') {
         this.AdminHomeView()
+      } else if (this.page === 'history') {
+        this.HistoryView()
       }
     }
     .width('100%')
@@ -966,6 +974,92 @@ struct Index {
     return '#EEF2F8';
   }
 
+  historyStateOptions(): string[] {
+    return ['', 'active', 'cancelled', 'removed'];
+  }
+
+  historyStateLabel(state: string): string {
+    if (state.length === 0) {
+      return '全部';
+    }
+    return this.signupStateLabel(state);
+  }
+
+  historyTimeText(entry: SignupHistoryEntry): string {
+    let text = '报名 ' + formatDateTime(entry.createdAt);
+    if (entry.state === 'cancelled' && entry.cancelledAt > 0) {
+      text += ' · 取消 ' + formatDateTime(entry.cancelledAt);
+    }
+    if (entry.state === 'removed' && entry.removedAt > 0) {
+      text += ' · 清退 ' + formatDateTime(entry.removedAt);
+      if (entry.removedByName.length > 0) {
+        text += ' · 操作人 ' + entry.removedByName;
+      }
+    }
+    return text;
+  }
+
+  openHistory(origin: string): void {
+    if (!this.canUseClubAdmin()) {
+      this.showFeedback('只有管理员可以查询历史报名', true);
+      return;
+    }
+    this.banner = '';
+    this.historyOrigin = origin;
+    this.historyQuery = '';
+    this.historyState = '';
+    this.historyRecords = [];
+    this.historyLoaded = false;
+    this.page = 'history';
+    this.loadSignupHistory();
+  }
+
+  async loadSignupHistory(): Promise<void> {
+    if (this.historyLoading) {
+      return;
+    }
+    this.historyLoading = true;
+    const result = await campusStore.listSignupHistory(this.historyQuery.trim(), this.historyState, '');
+    this.historyLoading = false;
+    if (result.code === 'session_invalid') {
+      this.handleSessionInvalid();
+      return;
+    }
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.historyRecords = result.records;
+    this.historyLoaded = true;
+  }
+
+  searchHistory(): void {
+    if (this.historyLoading) {
+      return;
+    }
+    this.historyLoaded = false;
+    this.historyRecords = [];
+    this.loadSignupHistory();
+  }
+
+  setHistoryState(state: string): void {
+    if (this.historyLoading || this.historyState === state) {
+      return;
+    }
+    this.historyState = state;
+    this.historyLoaded = false;
+    this.historyRecords = [];
+    this.loadSignupHistory();
+  }
+
+  backFromHistory(): void {
+    if (this.historyOrigin === 'admin') {
+      this.openAdminConsole();
+    } else {
+      this.goManageHome();
+    }
+  }
+
   leaderSignupTotal(): number {
     if (this.revision < 0) {
       return 0;
@@ -1539,6 +1633,19 @@ struct Index {
           }
           .width('100%')
           .margin({ top: 20 })
+
+          Button('历史报名查询')
+            .width('100%')
+            .height(46)
+            .backgroundColor(COL_CARD)
+            .fontColor(COL_PRIMARY)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .border({ width: 1, color: COL_LINE })
+            .margin({ top: 12 })
+            .onClick(() => {
+              this.openHistory('admin');
+            })
 
           if (this.adminSection === 'people') {
             this.AdminPeoplePanel()
@@ -3020,7 +3127,20 @@ struct Index {
           .backgroundColor(COL_CARD)
           .borderRadius(22)
           .border({ width: 1, color: COL_LINE })
-          .margin({ top: 22 })
+              .margin({ top: 22 })
+
+          Button('历史报名查询')
+            .width('100%')
+            .height(46)
+            .backgroundColor(COL_CARD)
+            .fontColor(COL_PRIMARY)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .border({ width: 1, color: COL_LINE })
+            .margin({ top: 16 })
+            .onClick(() => {
+              this.openHistory('manage');
+            })
 
           Button('＋ 发布新活动')
             .width('100%')
@@ -3191,6 +3311,195 @@ struct Index {
     .width('100%')
     .padding({ top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder HistoryView() {
+    Column() {
+      Row() {
+        Text('‹')
+          .fontSize(30)
+          .fontColor(COL_TEXT)
+          .width(36)
+          .height(36)
+          .textAlign(TextAlign.Center)
+          .onClick(() => {
+            this.backFromHistory();
+          })
+        Text('历史报名查询')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_TEXT)
+        Blank()
+        Text('管理员可用')
+          .fontSize(11)
+          .fontColor(COL_MUTED)
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 10, bottom: 2 })
+      .alignItems(VerticalAlign.Center)
+
+      Scroll() {
+        Column() {
+          Text('报名流水')
+            .fontSize(28)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(COL_TEXT)
+            .width('100%')
+            .margin({ top: 6 })
+          Text('管理员可查看管理范围内的全部历史报名。同一账号多次报名会分别保留，按报名时间倒序排列。')
+            .fontSize(12)
+            .lineHeight(19)
+            .fontColor(COL_MUTED)
+            .width('100%')
+            .margin({ top: 8 })
+
+          Row() {
+            TextInput({ placeholder: '查询姓名、学号、活动或社团', text: this.historyQuery })
+              .layoutWeight(1)
+              .height(46)
+              .fontSize(14)
+              .fontColor(COL_TEXT)
+              .backgroundColor(COL_CARD)
+              .borderRadius(13)
+              .border({ width: 1, color: COL_LINE })
+              .padding({ left: 12, right: 12 })
+              .onChange((value: string) => {
+                this.historyQuery = value;
+              })
+            Button('查询')
+              .height(46)
+              .width(72)
+              .margin({ left: 8 })
+              .backgroundColor(COL_PRIMARY)
+              .fontColor('#FFFFFF')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .enabled(!this.historyLoading)
+              .onClick(() => {
+                this.searchHistory();
+              })
+          }
+          .width('100%')
+          .margin({ top: 14 })
+          .alignItems(VerticalAlign.Center)
+
+          Row() {
+            ForEach(this.historyStateOptions(), (state: string) => {
+              Text(this.historyStateLabel(state))
+                .fontSize(12)
+                .fontWeight(this.historyState === state ? FontWeight.Bold : FontWeight.Regular)
+                .fontColor(this.historyState === state ? '#FFFFFF' : COL_PRIMARY)
+                .textAlign(TextAlign.Center)
+                .padding({ top: 8, bottom: 8 })
+                .backgroundColor(this.historyState === state ? COL_PRIMARY : COL_SOFT)
+                .borderRadius(10)
+                .layoutWeight(1)
+                .margin({ left: 3, right: 3 })
+                .enabled(!this.historyLoading)
+                .onClick(() => {
+                  this.setHistoryState(state);
+                })
+            }, (state: string) => 'history_' + state + '_' + this.historyState + '_' + this.historyLoading.toString())
+          }
+          .width('100%')
+          .margin({ top: 12 })
+
+          Row() {
+            Text('共 ' + this.historyRecords.length.toString() + ' 条记录')
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COL_TEXT)
+            Blank()
+            Text(this.historyLoading ? '加载中…' : '按报名时间倒序')
+              .fontSize(11)
+              .fontColor(COL_MUTED)
+          }
+          .width('100%')
+          .margin({ top: 20, bottom: 4 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.historyLoading) {
+            Text('正在加载历史报名…')
+              .fontSize(13)
+              .fontColor(COL_MUTED)
+              .width('100%')
+              .padding({ top: 16, bottom: 16 })
+          } else if (!this.historyLoaded) {
+            Text('暂时无法加载报名记录，请点击查询重试。')
+              .fontSize(13)
+              .fontColor(COL_MUTED)
+              .width('100%')
+              .padding({ top: 16, bottom: 16 })
+          } else if (this.historyRecords.length === 0) {
+            Text('没有符合条件的历史报名记录。')
+              .fontSize(13)
+              .fontColor(COL_MUTED)
+              .width('100%')
+              .padding({ top: 16, bottom: 16 })
+          } else {
+            ForEach(this.historyRecords, (entry: SignupHistoryEntry) => {
+              this.HistoryCard(entry)
+            }, (entry: SignupHistoryEntry) => entry.signupId)
+          }
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 8, bottom: 24 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+      .align(Alignment.TopStart)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder HistoryCard(entry: SignupHistoryEntry) {
+    Column() {
+      Row() {
+        Text(entry.activityTitle)
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(COL_TEXT)
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.signupStateLabel(entry.state))
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.signupStateColor(entry.state))
+          .backgroundColor(this.signupStateBackground(entry.state))
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .borderRadius(8)
+          .margin({ left: 8 })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+
+      Text(entry.clubName)
+        .fontSize(12)
+        .fontColor(COL_MUTED)
+        .width('100%')
+        .margin({ top: 6 })
+      Text(entry.name + ' · ' + entry.studentId + ' · ' + entry.college)
+        .fontSize(13)
+        .fontColor(COL_BODY)
+        .width('100%')
+        .margin({ top: 6 })
+      Text(this.historyTimeText(entry))
+        .fontSize(12)
+        .lineHeight(19)
+        .fontColor(COL_MUTED)
+        .width('100%')
+        .margin({ top: 6 })
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(COL_CARD)
+    .borderRadius(18)
+    .border({ width: 1, color: COL_LINE })
+    .margin({ top: 10 })
   }
 
   @Builder RosterView() {

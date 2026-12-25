@@ -234,6 +234,10 @@ if (fs.existsSync(serverSource)) {
   check(text.includes('func dissolveClub(') && text.includes('club_dissolved') &&
     text.includes('/api/admin/clubs/dissolve') && text.includes('DELETE FROM signups'),
     '仓颉服务没有系统管理员解散社团接口或级联清理');
+  check(text.includes('func signupHistoryJson(') && text.includes('/api/signup-history') &&
+    text.includes('signupHistoryJson(auth.userId') &&
+    text.includes('SELECT club_id FROM club_admins WHERE user_id ='),
+    '仓颉服务没有管理员历史报名查询接口或社团范围过滤');
 }
 
 if (problems.length === 0) {

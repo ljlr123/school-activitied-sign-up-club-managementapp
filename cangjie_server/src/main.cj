@@ -1628,6 +1628,50 @@ class CampusService {
             return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
         }
     }
+
+    func signupHistoryJson(userId: String, role: String, search: String, state: String, activityId: String): String {
+        if (role != "system_admin" && role != "club_admin") {
+            return "[]"
+        }
+        let cleanSearch = search.trimAscii()
+        let cleanState = state.trimAscii()
+        let cleanActivity = activityId.trimAscii()
+        var filters = " WHERE 1 = 1"
+        if (role != "system_admin") {
+            filters += " AND a.club_id IN (SELECT club_id FROM club_admins WHERE user_id = " + sqlText(userId) + ")"
+        }
+        if (cleanState.size > 0) {
+            filters += " AND s.state = " + sqlText(cleanState)
+        }
+        if (cleanActivity.size > 0) {
+            filters += " AND 'act_' || a.activity_id = " + sqlText(cleanActivity)
+        }
+        if (cleanSearch.size > 0) {
+            let pattern = sqlText("%" + cleanSearch + "%")
+            filters += " AND (u.name LIKE " + pattern + " OR u.student_id LIKE " + pattern +
+                " OR a.title LIKE " + pattern + " OR c.name LIKE " + pattern + ")"
+        }
+        let sql = "SELECT COALESCE(json_group_array(json_object(" +
+            "'signupId','sign_' || s.signup_id," +
+            "'activityId','act_' || s.activity_id," +
+            "'activityTitle',s.activity_title," +
+            "'clubId',s.activity_club_id," +
+            "'clubName',s.club_name," +
+            "'userId',s.user_id," +
+            "'name',s.user_name," +
+            "'studentId',s.user_student_id," +
+            "'college',s.user_college," +
+            "'state',s.state," +
+            "'createdAt',s.created_at," +
+            "'cancelledAt',s.cancelled_at," +
+            "'removedAt',s.removed_at," +
+            "'removedBy',COALESCE(s.removed_by,'')," +
+            "'removedByName',COALESCE(s.removed_by_name,'')," +
+            "'checkedIn',CASE WHEN s.checked_in = 1 THEN json('true') ELSE json('false') END" +
+            ")), '[]') FROM (SELECT s.signup_id,s.activity_id,s.user_id,s.state,s.created_at,s.cancelled_at,s.checked_in,s.removed_at,s.removed_by,a.title AS activity_title,a.club_id AS activity_club_id,c.name AS club_name,u.name AS user_name,u.student_id AS user_student_id,u.college AS user_college,COALESCE(rb.name,'') AS removed_by_name FROM signups s JOIN activities a ON a.activity_id = s.activity_id JOIN clubs c ON c.club_id = a.club_id JOIN users u ON u.user_id = s.user_id LEFT JOIN users rb ON rb.user_id = s.removed_by" +
+            filters + " ORDER BY s.created_at DESC, s.signup_id DESC) s"
+        return this.db.queryText(sql)
+    }
 }
 
 func routeRequest(request: String, service: CampusService): String {
@@ -1740,6 +1784,18 @@ func routeRequest(request: String, service: CampusService): String {
             return httpResponse(outcomeStatus(result), actionBody(result, ""))
         }
         return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
+    }
+    if (path == "/api/signup-history" && method == "GET") {
+        if (auth.role != "system_admin" && auth.role != "club_admin") {
+            return httpResponse("403 Forbidden", errorBody("role_denied", "只有管理员可以查询历史报名"))
+        }
+        let historyState = queryValue(query, "state").trimAscii()
+        if (historyState.size > 0 && historyState != "active" && historyState != "cancelled" && historyState != "removed") {
+            return httpResponse("400 Bad Request", errorBody("bad_request", "state 只能是 active、cancelled 或 removed"))
+        }
+        let records = service.signupHistoryJson(auth.userId, auth.role, queryValue(query, "query"),
+            historyState, queryValue(query, "activityId"))
+        return httpResponse("200 OK", "{\"ok\":true,\"code\":\"ok\",\"message\":\"历史报名已加载\",\"records\":" + records + "}")
     }
     if (path == "/api/admin/users" && method == "GET") {
         if (auth.role != "system_admin") {
