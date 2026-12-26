@@ -9,17 +9,21 @@
 ```text
 HarmonyOS App（ArkTS/ArkUI）
    学生活动 / 我的报名 / 社团工作台 / 系统管理（角色与委派）
-        │  CampusStore.ets：@kit.NetworkKit HTTP JSON + Bearer 会话
+        │  AppConfig.ets：debug=127.0.0.1:18080；release=https://api.<域名>
+        │  CampusStore.ets：@kit.NetworkKit HTTP JSON + Bearer 会话 + 请求序号
         │  @kit.AssetStoreKit：只保存会话令牌
-        ▼  hdc rport tcp:18080 tcp:18080（模拟器→主机）
+        ▼  开发：hdc rport tcp:18080 tcp:18080；生产：HTTPS 反向代理
 仓颉 1.0.5 服务（cangjie_server/src/main.cj）
-   认证 / 等级授权 / club_admins / 清退 / 规则 / HTTP → SQLite（BEGIN IMMEDIATE 事务）
+   固定 Worker 池（默认 8）/ 有界队列（默认 64）/ 每 Worker 独立 SQLite 连接
+   认证 / 等级授权 / club_admins / 清退 / 规则 / HTTP → SQLite WAL + BEGIN IMMEDIATE
         │  C FFI：winsqlite3.dll；Windows CNG bcrypt.dll（PBKDF2/HMAC/SHA-256/随机数）
         ▼
 cangjie_server/data/campus.db（schema v3）
 ```
 
 账号密码必须经过服务端验证；业务接口只从 Bearer 令牌识别用户，不接受客户端传入的 `userId` 作为身份。业务数据、角色、社团委派和登录会话都在 SQLite。
+
+**正式上架准备（2026-12-26）**：服务端已改为固定 Worker 池 + 有界队列，每个 Worker 独占 SQLite 连接，启用 WAL；数据库锁等待超时映射为 503。`CAMPUS_ENV=production` 时不播演示种子、不提供默认密码，空库首次启动必须配置一次性管理员引导变量；生产模式禁用 `/api/reset` 且 App 隐藏重置卡片。App 新增开发/发布 API 地址配置、请求序号防旧响应覆盖、自助账号注销与匿名历史保留。部署与合规见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)、[docs/PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md)、[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
 
 ## 现在能做什么
 
@@ -48,7 +52,7 @@ cangjie_server/data/campus.db（schema v3）
 | `20241004` | 赵同学 · `club_admin` | 学生 + 社团管理员；青年志愿者协会 |
 | `T0001` | 余老师 · `system_admin` | 学生 + 社团管理员 + 系统管理员；全部社团，人员/社团管理、设立/解散社团、重置 |
 
-`seed_student_0..31` 是名单填充数据，没有登录凭据。学生也可以从登录页点“注册学生账号”创建自己的学生账号（学号唯一、密码至少 10 个字符），注册成功后自动登录，初始最高角色为 `student`。没有找回密码/修改密码/管理员建号功能；没有账号禁用和删除。
+`seed_student_0..31` 是名单填充数据，没有登录凭据。学生也可以从登录页点“注册学生账号”创建自己的学生账号（学号唯一、密码至少 10 个字符），注册成功后自动登录，初始最高角色为 `student`。已支持在“我的报名”页底部“隐私与账号”区域自助注销账号；注销后历史报名以匿名方式保留。没有找回密码/修改密码/管理员建号功能；没有账号禁用。
 
 ## 怎么运行
 
@@ -73,9 +77,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-app.ps1 -Device 127.0.0.1
 运行测试 / 静态检查：
 
 ```powershell
-node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs
+node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs tests/production-mode.test.mjs
 node --test tests/campus-models.test.mjs
 node scripts/verify-static.mjs
+node scripts/load-signup.mjs
 
 # 保留的仓颉纯内存规则 CLI（不算 App 后端）
 powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
@@ -112,9 +117,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 ## 验证情况
 
-- `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs`：**26 项通过，0 失败**（业务回归 11 + 认证/迁移 7 + 多角色/清退/创建/解散社团/历史查询 8）。
+- `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs tests/production-mode.test.mjs`：**28 项通过，0 失败**（业务回归 11 + 认证/迁移 7 + 多角色/清退/创建/解散社团/历史查询 8 + 生产/注销 2）；加上下一行的模型 2 项，全部 Node 测试共 **30 项通过**。
+- `node scripts/load-signup.mjs`：**8 个 Worker，3 轮 50 并发抢 10 个名额全部正确**（每轮 10 成功、40 名额已满、0 其他状态；p95 82.68–96.54ms）；这是本机 `CAMPUS_WORKERS=8` 的本机回归，不是公网性能承诺。结果见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 - `node --test tests/campus-models.test.mjs`：**2 项通过，0 失败**。
-- `node scripts/verify-static.mjs`：**71 项检查通过**。
+- `node scripts/verify-static.mjs`：**72 项检查通过**。
 - `cjc` 1.0.5 编译服务成功：链接 `winsqlite3.lib` 与 `bcrypt.lib`；`devecocli build` 输出 `BUILD SUCCESSFUL`。
 - 模拟器上实际验证：系统管理员登录后同时看到学生活动、社团管理、系统管理；在系统管理里搜索王同学并添加“星火计算机协会”委派，数据库将其从学生升为社团管理员；管理员以系统管理员身份进入社团管理可见全部 3 个社团；发布页能选择目标社团；名单里对王同学点“清退”需二次确认，确认后名单 33→32、数据库 `state=removed` 且 `removed_by=u_admin`；王同学重新登录看到“已清退”和禁用的活动详情；被清退后不能再次报名。
 - 底部导航改版后重新构建并在模拟器验证：系统管理员显示四项“活动 / 我的报名 / 社团管理 / 系统管理”，社团管理员显示前三项，普通学生只显示前两项；在社团工作台、系统管理、我的报名之间切换正常且选中态正确。
@@ -130,9 +136,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 **没有实现 / 不能宣称**：
 
-- 没有 HTTPS/TLS、云部署、PostgreSQL/GaussDB、多实例、连接池、数据库迁移工具、备份、监控、限流中间件或生产级审计；
-- 服务仍是单线程顺序处理。集成测试中的“容量 1 的活动同时发 20 个 HTTP 请求恰好 1 个成功”是本机回归测试，不是 50 人压测或生产级并发保证；
-- 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、账号禁用/删除、管理员建号后台；
+- 没有 HTTPS/TLS、云部署、PostgreSQL/GaussDB、多实例、数据库连接池、数据库迁移工具、监控中间件或生产级审计；已提供 Windows + Caddy 的部署模板、HTTPS 反向代理说明和 `scripts/backup-db.mjs` 一次性备份脚本；没有已完成公网域名/证书/云主机或正式发布签名；
+- 服务已实现固定 Worker 池 + 有界队列 + 每 Worker 独立 SQLite 连接 + WAL，并在本机用 50 并发抢 10 名额验证过正确性；单进程 SQLite 仍然是单写者，不能理解为多实例或生产级吞吐保证，也未在公网/真机压力测试；
+- 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、账号禁用、管理员建号后台；已完成账号自助注销（历史报名匿名保留）；
 - 没有撤销清退、清退理由/申诉/通知、签到、统计、导出、搜索筛选、上传或离线缓存；历史报名只能只读查询，没有分页、导出或恢复报名；活动不能编辑/下架/删改；社团可以设立、任命管理员和解散，但不能改名/修改或恢复，解散会永久删除其活动和报名记录；
 - Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；如果在当前 unsigned 调试包或改签名后 ASSET 不可用，应用仍可登录但只能保持内存会话（会话恢复只在先前 unsigned 模拟器包上验证过，signed 包尚未安装验证）；
 - 没有在真机上安装或验证 HAP。已生成并校验绑定当前模拟器 UDID 的 debug signed HAP，但它不能当作通用真机包；未生成可用于任意真机的签名包。
@@ -145,7 +151,8 @@ app/
   AppScope/                                 应用级配置、图标、名称
   entry/src/main/ets/
     domain/CampusModels.ts                   接口类型 + 活动阶段展示函数（非业务规则源）
-    store/CampusStore.ets                    HTTP + Bearer + Asset Store Kit 会话、角色/委派/创建/解散/清退/历史查询调用
+    config/AppConfig.ets                    开发/发布 API 地址；发布地址待填写正式域名
+    store/CampusStore.ets                    HTTP + Bearer + Asset Store Kit 会话、请求序号、注销、角色/委派/创建/解散/清退/历史查询调用
     pages/Index.ets                          登录/注册/广场/详情/我的报名/社团工作台/发布/名单/系统管理
     entryability/EntryAbility.ets           启动并载入首页（init 中尝试恢复令牌）
   entry/src/main/module.json5               请求 ohos.permission.INTERNET
@@ -157,16 +164,23 @@ cangjie_server/
 cangjie_core/
   src/main.cj / README.md                   保留的纯内存规则 CLI 对照
 docs/
+  DEPLOYMENT.md                             正式上架的公网 HTTPS 部署、生产模式、备份恢复
+  PRIVACY_POLICY.md                         隐私政策模板（联系方式/主体仍待填写）
+  RELEASE_CHECKLIST.md                      上架阻断项与待办清单
   DEMO.md                                   演示顺序与答辩口径
   ENVIRONMENT.md                            工具链、winsqlite3/bcrypt、运行命令
   VERIFICATION.md                           验证结果、修复、未验证项
   screenshots/                              关键截图（含本轮多角色/清退画面）
 scripts/
+  backup-db.mjs                             VACUUM INTO 在线备份 + integrity_check
+  load-signup.mjs                           50 并发抢 10 名额正确性/延迟回归
+  run-server-production.ps1                 生产 env 文件启动（只允许 127.0.0.1 + production）
   build-app.ps1 / run-app.ps1               DevEco CLI 构建、端口映射、安装启动
   build-server.ps1 / run-server.ps1         仓颉服务编译与启动
   run-cangjie.ps1                           旧纯内存 CLI 编译运行
   verify-static.mjs                         不依赖 SDK 的结构检查
 tests/
+  production-mode.test.mjs                  无种子启动、禁用重置、引导管理员、账号注销、匿名历史
   http-api.test.mjs                         认证后的 HTTP + SQL 业务回归
   auth-security.test.mjs                    密码/会话/授权/注册/v2→v3 迁移集成测试
   roles-removal.test.mjs                    等级角色/多社团管理员/委派/清退回归
@@ -184,4 +198,4 @@ deliverables/
 
 1. 用 HTTPS/反向代理与真实证书、可信账号体系、MFA/验证码、密码找回和修改密码，完成从本地演示认证到可上线认证的跨越。
 2. 将 SQLite 换为 PostgreSQL/云数据库，补多实例、连接池、幂等键、迁移、备份、监控和真实并发压测。
-3. 增加清退理由/撤销清退、消息通知、账号禁用/删除、活动编辑/下架、签到、统计、导出、搜索、上传和离线缓存。
+3. 增加清退理由/撤销清退、消息通知、账号禁用、活动编辑/下架、签到、统计、导出、搜索、上传和离线缓存。

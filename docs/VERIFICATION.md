@@ -1,6 +1,6 @@
 # 已验证结果与实际范围
 
-验证日期：2026-12-23，最后更新：2026-12-25（Asia/Shanghai）；设备：`CampusPhone` 模拟器，HarmonyOS 7.0.0(26.0.1)，serial `127.0.0.1:5555`；分支 `feat/http-sql-server`。
+验证日期：2026-12-23，最后更新：2026-12-26（Asia/Shanghai）；设备：`CampusPhone` 模拟器，HarmonyOS 7.0.0(26.0.1)，serial `127.0.0.1:5555`；分支 `feat/http-sql-server`。
 
 ## 命令结果
 
@@ -9,9 +9,11 @@
 | 业务 HTTP + SQL 集成测试 | `node --test tests/http-api.test.mjs` | **11 项通过，0 失败** |
 | 身份与安全集成测试 | `node --test tests/auth-security.test.mjs` | **7 项通过，0 失败** |
 | 多角色/社团管理/清退/创建/解散/历史查询测试 | `node --test tests/roles-removal.test.mjs` | **8 项通过，0 失败** |
-| 三文件合计 | `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs` | **26 项通过，0 失败** |
+| 四文件合计 | `node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs tests/production-mode.test.mjs` | **28 项通过，0 失败**（旧 26 + 生产/注销 2） |
 | App 展示阶段模型测试 | `node --test tests/campus-models.test.mjs` | **2 项通过，0 失败** |
-| 结构静态检查 | `node scripts/verify-static.mjs` | **71 项检查通过** |
+| 全部 Node 测试 | 以上四文件 + `campus-models.test.mjs` | **30 项通过，0 失败**（2026-12-26） |
+| 结构静态检查 | `node scripts/verify-static.mjs` | **72 项检查通过** |
+| 50 并发抢 10 名额 | `node scripts/load-signup.mjs` | **3 轮均正确**；每轮 10 成功、40 名额已满、0 其他状态；p95 82.68–96.54ms（8 Worker） |
 | 仓颉 HTTP 服务编译 | `powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1` | 编译成功；链接 `winsqlite3.lib` 与 `bcrypt.lib` |
 | 仓颉纯内存规则 CLI（保留对照） | `powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1` | 编译成功；30 项通过，0 失败；`RESULT: ALL CHECKS PASSED` |
 | App 构建 | `devecocli build` / `run-app.ps1` | `BUILD SUCCESSFUL`；`App installed successfully`；`start ability successfully` |
@@ -29,7 +31,7 @@
 - Profile 的 `debug-info.device-ids` 只有 1 项；用 `hdc shell bm get --udid` 取到的当前模拟器 `127.0.0.1:5555` UDID 与该值一致。**这个 signed HAP 是绑定模拟器的调试签名包，不是通用真机包。**
 - 尝试 `hdc -t 127.0.0.1:5555 install -r entry-default-signed.hap` 时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`（模拟器上已有 unsigned 安装，签名信息不一致）；没有执行卸载重装。因此 signed HAP 的安装、启动、签名后 Asset Store Kit 会话恢复都**未验证**，当前模拟器仍保留原 unsigned 安装。
 - 真机使用需要在手机上开启开发者模式/USB 调试并通过 USB 连接后，重新执行 `signature generate`（让 Profile 绑定该真机 UDID；工具需要时加 `--force`）再构建；手动/正式发布需另用华为开发者证书和 Profile。
-- 签名构建的 `hvigor` daemon 未让外层构建命令自行退出；在确认 signed 产物存在且官方校验通过后，结束了挂起的构建作业。源码/测试未因签名步骤修改，当时未重跑 23 项测试；之后底部导航、创建社团、管理员界面分层和历史报名查询改版均重新构建并运行自动化，当前为 26 项通过、静态 71 项。
+- 签名构建的 `hvigor` daemon 未让外层构建命令自行退出；在确认 signed 产物存在且官方校验通过后，结束了挂起的构建作业。源码/测试未因签名步骤修改，当时未重跑 23 项测试；之后底部导航、创建社团、管理员界面分层和历史报名查询改版均重新构建并运行自动化。到 2026-12-26 上架准备轮，当前为 30 项 Node 测试通过（含模型）、静态 72 项通过。
 
 ## 多角色、社团委派、清退、创建/解散与历史查询自动化覆盖（`tests/roles-removal.test.mjs`）
 
@@ -56,7 +58,7 @@
 
 11 项覆盖：三种子活动与名额、登录、报名/重复拒绝/取消/重新报名、社团管理员继承学生报名、未开始/过期/已开始时间窗、本社团发布与文字清洗、发布/名单权限、非法容量、容量 1 的 20 个同时 HTTP 请求恰好 1 成功、有效报名唯一索引、重置、服务进程重启后数据保留。发布请求按新签名显式带 `clubId='club_cs'`；`beforeEach` 由 `T0001` 的 token 调用 reset。
 
-20 请求测试是本机单线程服务的回归，不是并发/性能基准；不用于支撑“50 人并发通过”。
+20 请求测试原先用于证明单连接下的名额正确性。2026-12-26 起服务端换成固定 Worker 池 + 每 Worker 独立 SQLite 连接 + WAL，见下文新增的 50 并发回归；20 请求测试仍保留。
 
 ## 模拟器上实际走过的流程（多角色/清退改版）
 
@@ -87,9 +89,9 @@
 
 ## 没有验证的部分
 
-- HTTPS/TLS、证书或真实公网部署；多云/多实例/连接池/真实网络环境；
-- 50 人及以上的真实并发、压力、延迟/吞吐基准；多进程 SQLite 共享；幂等键；
-- 密码找回/修改密码、强制改密、MFA/验证码、短信/邮箱核验；账号禁用/删除、管理员建号后台；
+- HTTPS/TLS、证书或真实公网部署；多云/多实例/公网负载下的真实网络环境；
+- 公网/真机环境的 50 并发与持续性能基准；多进程 SQLite 共享；幂等键；
+- 密码找回/修改密码、强制改密、MFA/验证码、短信/邮箱核验；账号禁用、管理员建号后台；
 - 系统管理 UI 实际操作了人员分类/搜索、社团查询、设立社团（默认主题色）、以社团为中心的任命、解散确认；解除任命、自定义主题色、权限卡里的设置/移除角色与委派按钮、最后系统管理员保护、降级规则由自动化接口覆盖，未逐一点 UI；解散时带活动和历史报名的数据库级联由自动化覆盖，未在 UI 逐个点击确认；
 - 历史报名查询 UI 实际操作了管理员的活动列表、按“摄影”筛选活动、按活动进入二级记录页、二级页“已取消”状态筛选、两级返回和社团管理员视角；二级页的姓名/学号查询沿用同页查询框和自动化覆盖，按活动 ID 的精确筛选、各字段组合筛选、跨社团越权与完整分页截断由自动化接口测试覆盖；“管理员可用”是界面提示，最终权限仍以服务端 403 校验为准；
 - 清退理由/撤销清退/申诉/通知，因为未实现；
@@ -97,3 +99,38 @@
 - 离线缓存、深色模式、无障碍、分屏/悬浮窗；
 - 消息、统计、签到（`checkedIn` 始终 false）、名单筛选/导出、搜索、上传；
 - 真机签名/安装、真机上的 ASSET 行为、上架流程；signed HAP 的安装和签名后 ASSET 行为；只验证过模拟器 unsigned HAP 的安装/ASSET 恢复，以及本机自动签名包的工具级签名校验。
+
+## 2026-12-26 上架准备改动与验证
+
+### 并发与数据库访问
+
+- 服务保留单进程，但 `accept()` 只接收并投入容量 64 的 `ArrayBlockingQueue<TcpSocket>`，由 8 个仓颉 Worker 线程消费（`CAMPUS_WORKERS`、`CAMPUS_QUEUE_CAPACITY` 可调）。队列满时同步返回 503 `server_busy`。
+- 每个 Worker 在进入循环前创建自己的 `CampusService`/`SqliteDb` 连接，不跨线程共享句柄；连接建立时设置 `foreign_keys=ON`、`synchronous=NORMAL`、`busy_timeout=5000`，主启动器在导入前启用 `journal_mode=WAL`。
+- 仍然使用 `BEGIN IMMEDIATE` 事务保证报名容量/重复约束；事务捕获到 `database is locked` / `SQLITE_BUSY` 时统一返回 503 `service_busy`，不再伪装成 500。
+- `scripts/load-signup.mjs` 启动临时数据库，注册 50 名测试学生，在 3 轮中分别并发抢 10 个名额：3 轮均 10 `ok`、40 `full`、0 其他状态；耗时 p50 22.27/19.32/25.63ms、p95 82.68/96.54/84.23ms、max 138.08/165.16/132.06ms（8 Worker，本机临时库，Windows）。
+- 该结果只是**本机 50 并发正确性回归**，不是公网 SLA 或持续吞吐承诺；SQLite 仍是单写者，队列/连接数的调优还需要真实主机压测。
+
+### 生产模式与账号安全
+
+- `CAMPUS_ENV=demo` 保持原演示种子；`CAMPUS_ENV=production` 空库不播种子，只允许用 `CAMPUS_BOOTSTRAP_ADMIN_ID` + 至少 12 位的 `CAMPUS_BOOTSTRAP_ADMIN_PASSWORD` 建一个系统管理员；缺少/非法配置时生产进程拒绝启动。重启已有用户的生产库不重复建管理员。
+- 生产环境禁用 `POST /api/reset`（404）且 App 隐藏“演示数据管理”；snapshot 增加 `productionMode` 字段。
+- `tests/production-mode.test.mjs`（2 项）验证：缺引导管理员时启动失败；生产空库无种子、无默认密码、仅 1 名引导管理员；无种子登录失败；`/api/reset` 404；已有用户后重启不必再次引导；最后一名系统管理员不能注销；错误注销密码返回 400 且不使当前会话失效；正确注销后所有 session 401、原密码不能登录、旧学号查不到、历史报名显示“已注销用户”且学号以 `deleted_` 开头。
+- 新增 `POST /api/account/delete`：要求当前登录 + 表单 `password`；验证通过后事务内删除 `club_admins`、全部 `auth_sessions`、`auth_credentials`、该用户 `auth_events`，把 `users.name/student_id/college` 替换为不可识别 tombstone，角色置 `student`；历史 `signups` 保留用于匿名统计。注销不会删除活动、社团或历史记录。
+- App 的“我的报名”页新增“隐私与账号”卡片：说明收集范围、显示“注销账号”按钮，展开后需输入当前密码二次确认；注销成功清本地 token 并回登录页。登录页演示账号提示改为通用文案。
+- 注意：账号注销后，历史报名筛选无法再按原学号/姓名检索；这是匿名化的预期结果。
+
+### 客户端与配置
+
+- 新 `app/entry/src/main/ets/config/AppConfig.ets` 通过 `BuildProfile.DEBUG` 选择：开发 `http://127.0.0.1:18080`，发布 `https://api.example.invalid`。**发布必须先把占位地址改成真实 HTTPS 域名。**
+- `CampusStore.ets` 每次请求带递增序号；`applySnapshot` 仅在序号大于已应用序号时更新快照；登出/401 推进已应用序号，使旧响应不能覆盖登出态。该逻辑经 ArkTS Debug 构建通过，未新增自动化的 UI 并发用例。
+- 2026-12-26 运行 `scripts/build-app.ps1`：`BUILD SUCCESSFUL`（8 秒 739 毫秒，调试签名），新产物 `entry-default-signed.hap` 859,946 字节 / unsigned 820,019 字节；随后对 signed HAP 执行 `hap-sign-tool.jar verify-app` 返回 `verify-app success`（debug Profile 仍只绑定当前模拟器）。**没有安装到模拟器/真机，也没有据此声称 UI 手动验收通过。**
+- 请求日志 `CAMPUS_HTTP <method> <path> <status> <ms>` 已加入；不打印 query、请求体、token 或密码。
+- `scripts/run-server-production.ps1` 用临时 production env/DB 做过烟测：Windows PowerShell 5 可解析，服务在 127.0.0.1:18493 健康响应，引导管理员可登录且 snapshot.productionMode=true；没有连接真实域名或公网。
+- `scripts/backup-db.mjs` 对演示库副本做过烟测：`VACUUM INTO` 生成的备份 `PRAGMA integrity_check=ok`；没有执行真实恢复演练。
+
+### 未验证/仍待完成
+
+- 正式公网域名、DNS、云主机、HTTPS 证书、Windows 服务和 Caddy 启动；只在仓库提供了模板与脚本。
+- 正式 release 证书/Profile、真机安装、真机 Asset Store 会话恢复、应用市场审核/备案；当前签名包仍是绑定模拟器的 debug signed HAP。
+- 正式隐私政策的运营主体、邮箱和发布日期未填写；`docs/PRIVACY_POLICY.md` / `USER_AGREEMENT.md` 是待定稿模板。
+- 应用层 IP rate limiting、完整 SQL 参数化、真正优雅关闭与深健康检查未在本轮完成；`README.md` 和 `docs/RELEASE_CHECKLIST.md` 已列出。

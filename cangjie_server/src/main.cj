@@ -1,4 +1,5 @@
 import std.collection.*
+import std.collection.concurrent.*
 import std.env.*
 import std.net.*
 
@@ -49,6 +50,19 @@ class Outcome {
         this.code = code
         this.message = message
     }
+}
+
+func databaseFailure(error: Exception): Outcome {
+    let message = error.message
+    if (message.split("database is locked").size > 1 || message.split("database table is locked").size > 1 ||
+        message.split("SQLITE_BUSY").size > 1) {
+        return Outcome(false, "service_busy", "服务繁忙，请稍后重试")
+    }
+    return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+}
+
+func isProductionDeployment(): Bool {
+    return getVariable("CAMPUS_ENV").getOrDefault({ => "demo" }).trimAscii() == "production"
 }
 
 class AuthContext {
@@ -469,6 +483,18 @@ func outcomeStatus(outcome: Outcome): String {
     if (outcome.code == "role_denied") {
         return "403 Forbidden"
     }
+    if (outcome.code == "invalid_credentials") {
+        return "401 Unauthorized"
+    }
+    if (outcome.code == "login_locked") {
+        return "429 Too Many Requests"
+    }
+    if (outcome.code == "confirmation_failed") {
+        return "400 Bad Request"
+    }
+    if (outcome.code == "account_missing") {
+        return "404 Not Found"
+    }
     if (outcome.code == "invalid_role") {
         return "400 Bad Request"
     }
@@ -478,6 +504,9 @@ func outcomeStatus(outcome: Outcome): String {
     }
     if (outcome.code == "internal_error") {
         return "500 Internal Server Error"
+    }
+    if (outcome.code == "service_busy") {
+        return "503 Service Unavailable"
     }
     return "200 OK"
 }
@@ -502,6 +531,8 @@ class SqliteDb {
             }
             this.handle = db
             sqlite3_busy_timeout(db, 5000)
+            this.exec("PRAGMA foreign_keys = ON")
+            this.exec("PRAGMA synchronous = NORMAL")
         }
     }
 
@@ -698,12 +729,26 @@ class CampusService {
         this.db = SqliteDb(dbPath)
     }
 
+    func enableWal(): Unit {
+        this.db.exec("PRAGMA journal_mode = WAL")
+    }
+
     func bootstrap(): Unit {
         this.db.exec("PRAGMA foreign_keys = ON")
         this.ensureSchema()
         this.ensureAuthSchema()
         if (this.db.queryInt("PRAGMA user_version") < 3) {
             this.migrateToV3(currentMillis())
+        }
+        let deploymentMode = getVariable("CAMPUS_ENV").getOrDefault({ => "demo" }).trimAscii()
+        if (deploymentMode != "demo" && deploymentMode != "production") {
+            throw Exception("CAMPUS_ENV 只能是 demo 或 production")
+        }
+        if (deploymentMode == "production") {
+            if (this.db.queryInt("SELECT COUNT(*) FROM users") == 0) {
+                this.bootstrapProductionAdmin()
+            }
+            return
         }
         if (this.db.queryInt("SELECT COUNT(*) FROM users") == 0) {
             let now = currentMillis()
@@ -714,6 +759,55 @@ class CampusService {
             this.seedMissingCredentials(now)
         } else {
             this.seedMissingCredentials(currentMillis())
+        }
+    }
+
+    func bootstrapProductionAdmin(): Unit {
+        let adminId = getVariable("CAMPUS_BOOTSTRAP_ADMIN_ID").getOrDefault({ => "" }).trimAscii()
+        let adminPassword = getVariable("CAMPUS_BOOTSTRAP_ADMIN_PASSWORD").getOrDefault({ => "" })
+        let adminName = getVariable("CAMPUS_BOOTSTRAP_ADMIN_NAME").getOrDefault({ => "系统管理员" }).trimAscii()
+        let adminCollege = getVariable("CAMPUS_BOOTSTRAP_ADMIN_COLLEGE").getOrDefault({ => "系统管理" }).trimAscii()
+        if (adminId.size < 5 || adminId.size > 20) {
+            throw Exception("生产环境首次启动必须配置合法的 CAMPUS_BOOTSTRAP_ADMIN_ID（5 至 20 位数字）")
+        }
+        for (b in adminId.toArray()) {
+            if (Int64(b) < 48 || Int64(b) > 57) {
+                throw Exception("CAMPUS_BOOTSTRAP_ADMIN_ID 只能是 5 至 20 位数字")
+            }
+        }
+        if (adminName.size == 0 || adminName.size > 60 || adminCollege.size == 0 || adminCollege.size > 100) {
+            throw Exception("生产管理员姓名或学院配置不合法")
+        }
+        if (adminPassword.size < 12 || adminPassword.size > 128) {
+            throw Exception("CAMPUS_BOOTSTRAP_ADMIN_PASSWORD 需要 12 至 128 个字符")
+        }
+        if (adminPassword == adminId || adminPassword == "Campus@2026") {
+            throw Exception("生产管理员不能使用演示密码或与账号相同的密码")
+        }
+        var userId = "u_" + randomHex(8)
+        while (this.db.queryIntBound("SELECT COUNT(*) FROM users WHERE user_id = ?", [textParam(userId)]) > 0) {
+            userId = "u_" + randomHex(8)
+        }
+        let now = currentMillis()
+        let salt = randomHex(16)
+        let iterations = passwordIterations()
+        let hash = pbkdf2Hex(adminPassword, salt, iterations)
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            this.db.execBound("INSERT INTO users(user_id,name,student_id,role,college) VALUES(?,?,?,'system_admin',?)",
+                [textParam(userId), textParam(adminName), textParam(adminId), textParam(adminCollege)])
+            this.db.execBound("INSERT INTO auth_credentials(user_id,password_hash,password_salt,iterations,algorithm,created_at,failed_attempts,locked_until) VALUES(?,?,?,?,?,?,0,0)",
+                [textParam(userId), textParam(hash), textParam(salt), intParam(iterations),
+                textParam("pbkdf2-hmac-sha256"), intParam(now)])
+            this.auditEvent(userId, "bootstrap_admin", now)
+            this.db.exec("COMMIT")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and surface the original failure.
+            }
+            throw Exception("生产管理员初始化失败: " + e.message)
         }
     }
 
@@ -897,6 +991,9 @@ class CampusService {
     }
 
     func resetDemo(now: Int64): Outcome {
+        if (isProductionDeployment()) {
+            return Outcome(false, "not_found", "接口不存在")
+        }
         this.db.exec("BEGIN IMMEDIATE")
         try {
             this.db.exec("DELETE FROM auth_events")
@@ -963,6 +1060,76 @@ class CampusService {
             [intParam(now), textParam(sha256Hex(token))])
         this.auditEvent(userId, "logout", now)
         return Outcome(true, "logged_out", "已退出登录")
+    }
+
+    func deleteOwnAccount(userId: String, password: String, now: Int64): Outcome {
+        if (password.size == 0 || password.size > 128) {
+            return Outcome(false, "confirmation_failed", "密码不正确，账号未注销")
+        }
+        this.db.exec("BEGIN IMMEDIATE")
+        try {
+            let role = this.db.queryTextBound("SELECT role FROM users WHERE user_id = ?", [textParam(userId)])
+            let credentialCount = this.db.queryIntBound(
+                "SELECT COUNT(*) FROM auth_credentials WHERE user_id = ?", [textParam(userId)])
+            if (role.size == 0 || credentialCount == 0) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "account_missing", "账号不存在或已注销")
+            }
+            let hash = this.db.queryTextBound("SELECT password_hash FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            let salt = this.db.queryTextBound("SELECT password_salt FROM auth_credentials WHERE user_id = ?",
+                [textParam(userId)])
+            let iterations = this.db.queryIntBound(
+                "SELECT iterations FROM auth_credentials WHERE user_id = ?", [textParam(userId)])
+            let lockedUntil = this.db.queryIntBound(
+                "SELECT locked_until FROM auth_credentials WHERE user_id = ?", [textParam(userId)])
+            if (lockedUntil > now) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "login_locked", "登录失败次数过多，请稍后再试")
+            }
+            let computed = pbkdf2Hex(password, salt, iterations)
+            if (!constantTimeEquals(computed, hash)) {
+                let failed = this.db.queryIntBound(
+                    "SELECT failed_attempts FROM auth_credentials WHERE user_id = ?", [textParam(userId)])
+                let next = failed + 1
+                if (next >= 5) {
+                    this.db.execBound(
+                        "UPDATE auth_credentials SET failed_attempts = 0, locked_until = ? WHERE user_id = ?",
+                        [intParam(now + 15 * 60000), textParam(userId)])
+                    this.auditEvent(userId, "delete_account_locked", now)
+                    this.db.exec("COMMIT")
+                    return Outcome(false, "login_locked", "密码校验失败次数过多，请 15 分钟后再试")
+                }
+                this.db.execBound("UPDATE auth_credentials SET failed_attempts = ? WHERE user_id = ?",
+                    [intParam(next), textParam(userId)])
+                this.auditEvent(userId, "delete_account_fail", now)
+                this.db.exec("COMMIT")
+                return Outcome(false, "confirmation_failed", "密码不正确，账号未注销")
+            }
+            if (role == "system_admin" &&
+                this.db.queryInt("SELECT COUNT(*) FROM users WHERE role = 'system_admin'") <= 1) {
+                this.db.exec("ROLLBACK")
+                return Outcome(false, "last_system_admin", "不能注销最后一个系统管理员，请先任命其他系统管理员")
+            }
+            this.db.execBound("DELETE FROM club_admins WHERE user_id = ?", [textParam(userId)])
+            this.db.execBound("DELETE FROM auth_sessions WHERE user_id = ?", [textParam(userId)])
+            this.db.execBound("DELETE FROM auth_credentials WHERE user_id = ?", [textParam(userId)])
+            this.db.execBound("DELETE FROM auth_events WHERE user_id = ?", [textParam(userId)])
+            let tombstoneStudentId = "deleted_" + userId + "_" + now.toString()
+            this.db.execBound(
+                "UPDATE users SET name = '已注销用户', student_id = ?, college = '已注销', role = 'student' WHERE user_id = ?",
+                [textParam(tombstoneStudentId), textParam(userId)])
+            this.auditEvent(userId, "account_deleted", now)
+            this.db.exec("COMMIT")
+            return Outcome(true, "account_deleted", "账号已注销，历史报名已匿名保留")
+        } catch (e: Exception) {
+            try {
+                this.db.exec("ROLLBACK")
+            } catch (e2: Exception) {
+                // Ignore rollback errors and surface the original failure.
+            }
+            return databaseFailure(e)
+        }
     }
 
     func registerStudent(studentId: String, name: String, college: String, password: String, now: Int64): LoginResult {
@@ -1154,7 +1321,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1191,7 +1358,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1256,7 +1423,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1327,8 +1494,13 @@ class CampusService {
         if (user.size == 0) {
             user = "null"
         }
+        var productionMode = "false"
+        if (isProductionDeployment()) {
+            productionMode = "true"
+        }
         return "{\"user\":" + user + ",\"clubs\":" + this.clubsJson() + ",\"activities\":" +
-            this.activitiesJson(userId) + ",\"mySignups\":" + this.mySignupsJson(userId) + "}"
+            this.activitiesJson(userId) + ",\"mySignups\":" + this.mySignupsJson(userId) +
+            ",\"productionMode\":" + productionMode + "}"
     }
 
     func canManageClub(userId: String, role: String, clubId: String): Bool {
@@ -1413,7 +1585,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1483,7 +1655,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1535,7 +1707,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1591,7 +1763,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1625,7 +1797,7 @@ class CampusService {
             } catch (e2: Exception) {
                 // Ignore rollback errors and return the public error.
             }
-            return Outcome(false, "internal_error", "服务内部错误，请稍后重试")
+            return databaseFailure(e)
         }
     }
 
@@ -1732,6 +1904,11 @@ func routeRequest(request: String, service: CampusService): String {
         return httpResponse("401 Unauthorized", errorBody("session_invalid", "登录已失效，请重新登录"))
     }
 
+    if (path == "/api/account/delete" && method == "POST") {
+        let body = requestBody(request)
+        let result = service.deleteOwnAccount(auth.userId, queryValue(body, "password"), now)
+        return httpResponse(outcomeStatus(result), actionBody(result, ""))
+    }
     if (path == "/api/auth/logout" && method == "POST") {
         let result = service.revokeSession(token, auth.userId, now)
         return httpResponse("200 OK", actionBody(result, ""))
@@ -1851,6 +2028,9 @@ func routeRequest(request: String, service: CampusService): String {
         return httpResponse("200 OK", actionBody(result, service.snapshotJson(auth.userId)))
     }
     if (path == "/api/reset" && method == "POST") {
+        if (isProductionDeployment()) {
+            return httpResponse("404 Not Found", errorBody("not_found", "接口不存在"))
+        }
         if (auth.role != "system_admin") {
             return httpResponse("403 Forbidden", errorBody("role_denied", "只有系统管理员可以重置演示数据"))
         }
@@ -1921,12 +2101,42 @@ func handleClient(client: TcpSocket, service: CampusService): Unit {
         return
     }
     let request = String.fromUtf8(chunks.toArray())
+    let startedAt = currentMillis()
+    let requestLine = headerBlock(request).split("\r\n")[0].split(" ")
+    var methodForLog = "?"
+    var pathForLog = "?"
+    if (requestLine.size >= 2) {
+        methodForLog = requestLine[0]
+        pathForLog = requestLine[1].split("?")[0]
+    }
+    var response = ""
     try {
-        let response = routeRequest(request, service)
+        response = routeRequest(request, service)
         client.write(response.toArray())
     } catch (e: Exception) {
-        let response = httpResponse("500 Internal Server Error", errorBody("internal_error", "服务内部错误"))
+        let failure = databaseFailure(e)
+        response = httpResponse(outcomeStatus(failure), actionBody(failure, ""))
         client.write(response.toArray())
+    }
+    let statusCode = response.split(" ")[1]
+    println("CAMPUS_HTTP " + methodForLog + " " + pathForLog + " " + statusCode + " " +
+        (currentMillis() - startedAt).toString() + "ms")
+}
+
+func workerLoop(queue: ArrayBlockingQueue<TcpSocket>, dbPath: String): Unit {
+    let service = CampusService(dbPath)
+    while (true) {
+        let client = queue.remove()
+        try {
+            handleClient(client, service)
+        } catch (e: Exception) {
+            println("worker request handling failed")
+        }
+        try {
+            client.close()
+        } catch (e: Exception) {
+            // The response has already been handled; ignore close errors.
+        }
     }
 }
 
@@ -1939,20 +2149,35 @@ main() {
     let port = UInt16(portNumber)
     let dbPath = getVariable("CAMPUS_DB").getOrDefault({ => "cangjie_server/data/campus.db" })
     let bindAddress = getVariable("CAMPUS_BIND").getOrDefault({ => "127.0.0.1" })
+    let workerCount = max(1, min(64, parseIntSafe(getVariable("CAMPUS_WORKERS").getOrDefault({ => "8" }))))
+    let queueCapacity = max(1, min(1024, parseIntSafe(getVariable("CAMPUS_QUEUE_CAPACITY").getOrDefault({ => "64" }))))
 
     let service = CampusService(dbPath)
     service.bootstrap()
+    service.enableWal()
+    let queue = ArrayBlockingQueue<TcpSocket>(queueCapacity)
+    for (_ in 0..workerCount) {
+        spawn { => workerLoop(queue, dbPath) }
+    }
 
     let server = TcpServerSocket(bindAt: IPSocketAddress(bindAddress, port))
     server.bind()
-    println("CAMPUS_SERVER_READY http://127.0.0.1:" + port.toString() + " (bind " + bindAddress + ")")
+    println("CAMPUS_SERVER_READY http://127.0.0.1:" + port.toString() + " (bind " + bindAddress +
+        ", workers " + workerCount.toString() + ", queue " + queueCapacity.toString() + ")")
     while (true) {
         let client = server.accept()
-        try {
-            handleClient(client, service)
-        } catch (e: Exception) {
-            println("request handling failed: " + e.message)
+        if (!queue.tryAdd(client)) {
+            try {
+                client.write(httpResponse("503 Service Unavailable",
+                    errorBody("server_busy", "服务繁忙，请稍后重试")).toArray())
+            } catch (e: Exception) {
+                println("queue overflow response failed: " + e.message)
+            }
+            try {
+                client.close()
+            } catch (e: Exception) {
+                // Ignore close errors after rejecting an overloaded request.
+            }
         }
-        client.close()
     }
 }

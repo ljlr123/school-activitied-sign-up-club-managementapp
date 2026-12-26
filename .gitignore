@@ -34,3 +34,14 @@ Thumbs.db
 
 # Emulator-only demo artifact kept with the delivery
 !deliverables/campus-hub-unsigned.hap
+
+# Production deployment secrets and runtime state
+deploy/server.env
+deploy/Caddyfile
+deploy/data/
+deploy/logs/
+deploy/backups/
+*.p12
+*.p7b
+*.cer
+*.csr

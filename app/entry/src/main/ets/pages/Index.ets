@@ -149,6 +149,10 @@ struct Index {
   @State historyOrigin: string = 'manage';
   @State historyActivityQuery: string = '';
   @State historyActivityId: string = '';
+  @State productionMode: boolean = false;
+  @State deleteAccountOpen: boolean = false;
+  @State deleteAccountPassword: string = '';
+  @State accountActionBusy: boolean = false;
   @State newClubName: string = '';
   @State newClubIntro: string = '';
   @State newClubAccent: string = '#2F6BFF';
@@ -218,6 +222,7 @@ struct Index {
 
   syncUser(): void {
     const user = campusStore.getCurrentUser();
+    this.productionMode = campusStore.isProductionMode();
     if (user === null) {
       this.currentUserId = '';
       this.currentName = '';
@@ -359,6 +364,36 @@ struct Index {
     this.syncUser();
     this.refreshAll();
     this.page = 'login';
+  }
+
+  async submitDeleteAccount(): Promise<void> {
+    if (this.accountActionBusy) {
+      return;
+    }
+    if (this.deleteAccountPassword.length === 0) {
+      this.showFeedback('请输入当前密码以确认注销', true);
+      return;
+    }
+    this.accountActionBusy = true;
+    const result = await campusStore.deleteOwnAccount(this.deleteAccountPassword);
+    this.accountActionBusy = false;
+    if (!result.ok) {
+      this.showFeedback(result.message, true);
+      return;
+    }
+    this.deleteAccountPassword = '';
+    this.deleteAccountOpen = false;
+    this.banner = '';
+    this.loginStudentId = '';
+    this.loginPassword = '';
+    this.selectedActivityId = '';
+    this.roster = [];
+    this.adminUsers = [];
+    this.adminSelectedUserId = '';
+    this.syncUser();
+    this.refreshAll();
+    this.page = 'login';
+    this.showFeedback(result.message, false);
   }
 
   goHome(): void {
@@ -1499,7 +1534,7 @@ struct Index {
         .border({ width: 1, color: COL_LINE })
         .margin({ top: 22 })
 
-        Text('演示账号与初始密码见 README。数据由校园活动服务保存。')
+        Text('账号由系统管理员分配或自助注册；数据由校园活动服务保存。')
           .fontSize(11)
           .fontColor(COL_HINT)
           .textAlign(TextAlign.Center)
@@ -1725,7 +1760,8 @@ struct Index {
             this.AdminClubsPanel()
           }
 
-          Column() {
+          if (!this.productionMode) {
+            Column() {
             Text('演示数据管理')
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
@@ -1748,13 +1784,14 @@ struct Index {
               .onClick(() => {
                 this.resetDemo();
               })
+            }
+            .width('100%')
+            .padding(18)
+            .backgroundColor(COL_CARD)
+            .borderRadius(20)
+            .border({ width: 1, color: COL_LINE })
+            .margin({ top: 24 })
           }
-          .width('100%')
-          .padding(18)
-          .backgroundColor(COL_CARD)
-          .borderRadius(20)
-          .border({ width: 1, color: COL_LINE })
-          .margin({ top: 24 })
 
           Text('系统管理员自动拥有社团管理员和学生能力；所有权限仍由服务端按账号当前角色判断。')
             .fontSize(12)
@@ -2845,6 +2882,96 @@ struct Index {
               this.MySignupCard(signup)
             }, (signup: Signup) => signup.id + '_' + this.revision.toString())
           }
+
+          Column() {
+            Text('隐私与账号')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(COL_TEXT)
+              .width('100%')
+            Text('本应用保存学号、姓名、学院和加密登录凭据，仅用于登录、活动报名、名单与历史记录。')
+              .fontSize(13)
+              .lineHeight(21)
+              .fontColor(COL_BODY)
+              .width('100%')
+              .margin({ top: 8 })
+            Text('注销账号会退出所有会话，删除登录凭据和社团委派；历史报名记录将以“已注销用户”匿名保留。')
+              .fontSize(13)
+              .lineHeight(21)
+              .fontColor(COL_BODY)
+              .width('100%')
+              .margin({ top: 6 })
+            if (!this.deleteAccountOpen) {
+              Button('注销账号')
+                .width('100%')
+                .height(46)
+                .backgroundColor(COL_CARD)
+                .fontColor('#B42318')
+                .fontSize(14)
+                .borderRadius(13)
+                .border({ width: 1, color: '#FECDCA' })
+                .margin({ top: 14 })
+                .onClick(() => {
+                  this.deleteAccountPassword = '';
+                  this.deleteAccountOpen = true;
+                })
+            } else {
+              Text('请输入当前密码确认注销。此操作不可恢复。')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#B42318')
+                .width('100%')
+                .margin({ top: 14 })
+              TextInput({ placeholder: '当前密码', text: this.deleteAccountPassword })
+                .type(InputType.Password)
+                .width('100%')
+                .height(44)
+                .fontSize(14)
+                .fontColor(COL_TEXT)
+                .backgroundColor('#F8FAFD')
+                .borderRadius(12)
+                .border({ width: 1, color: COL_LINE })
+                .padding({ left: 12, right: 12 })
+                .margin({ top: 8 })
+                .onChange((value: string) => {
+                  this.deleteAccountPassword = value;
+                })
+              Row() {
+                Button('取消')
+                  .layoutWeight(1)
+                  .height(42)
+                  .backgroundColor(COL_CARD)
+                  .fontColor(COL_BODY)
+                  .fontSize(13)
+                  .enabled(!this.accountActionBusy)
+                  .margin({ right: 8 })
+                  .onClick(() => {
+                    this.deleteAccountOpen = false;
+                    this.deleteAccountPassword = '';
+                  })
+                Button(this.accountActionBusy ? '正在注销…' : '确认注销')
+                  .layoutWeight(1)
+                  .height(42)
+                  .backgroundColor('#B42318')
+                  .fontColor('#FFFFFF')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .enabled(!this.accountActionBusy)
+                  .opacity(this.accountActionBusy ? 0.5 : 1)
+                  .onClick(() => {
+                    this.submitDeleteAccount();
+                  })
+              }
+              .width('100%')
+              .margin({ top: 10 })
+            }
+          }
+          .width('100%')
+          .padding(18)
+          .backgroundColor(COL_CARD)
+          .borderRadius(20)
+          .border({ width: 1, color: COL_LINE })
+          .margin({ top: 24 })
 
         }
         .width('100%')

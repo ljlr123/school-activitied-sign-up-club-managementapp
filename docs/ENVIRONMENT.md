@@ -88,10 +88,10 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 
 - `scripts/build-server.ps1` 会寻找 `cjc.exe`、Windows Kits 下的 `um\x64\winsqlite3.lib` / `bcrypt.lib`，然后执行 `cjc ... -L <libdir> -l winsqlite3 -l bcrypt`。
 - 运行时需要 `C:\Windows\System32\winsqlite3.dll` 和 `bcrypt.dll`；运行脚本会把 Cangjie runtime 的 `lib\windows_x86_64_cjnative` 加入当前进程 PATH。
-- 默认数据库：`cangjie_server\data\campus.db`；服务默认绑定 `127.0.0.1`。可用 `CAMPUS_DB`、`CAMPUS_PORT`、`CAMPUS_BIND`、`CAMPUS_SEED_PASSWORD`、`CAMPUS_SESSION_TTL_HOURS` 覆盖；`run-server.ps1` 也支持 `-DbPath`、`-Port`。
+- 默认数据库：`cangjie_server\data\campus.db`；服务默认绑定 `127.0.0.1`。可用 `CAMPUS_DB`、`CAMPUS_PORT`、`CAMPUS_BIND`、`CAMPUS_SEED_PASSWORD`、`CAMPUS_SESSION_TTL_HOURS` 覆盖；`run-server.ps1` 也支持 `-DbPath`、`-Port`。2026-12-26 起可用 `CAMPUS_ENV=demo|production`、`CAMPUS_WORKERS`（默认 8）、`CAMPUS_QUEUE_CAPACITY`（默认 64）；生产首次建库用 `CAMPUS_BOOTSTRAP_ADMIN_*`。**生产启动、HTTPS、备份恢复和上架事项见 `docs/DEPLOYMENT.md`、`docs/RELEASE_CHECKLIST.md`。**
 - 数据库文件和 `cangjie_server\build\` 已加入 `.gitignore`。若服务正在运行，重新编译同路径 exe 可能因文件占用失败；先 Ctrl+C 停服务。
 - 第一次启动数据库为空时会建业务/角色 5 表（`users`/`clubs`/`activities`/`signups`/`club_admins`）+ 认证 3 表（`auth_credentials`/`auth_sessions`/`auth_events`），写入种子和种子账号凭据。旧 v2 库启动时自动迁移到 schema v3：角色枚举变为 `student`/`club_admin`/`system_admin`，旧的 `clubs.leader_id` 回填 `club_admins`，`signups` 增加 `removed` 状态与 `removed_at`/`removed_by`，原活动和报名保留。重置只能由系统管理员通过 `POST /api/reset` 或 App 的“系统管理”调用。
-- SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务只面向本机/模拟器演示。
+- SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务默认只面向本机/模拟器演示。服务端已换成固定 Worker 池 + 有界队列 + 每 Worker 独立连接 + WAL；部署到公网主机前仍需按 `docs/DEPLOYMENT.md` 完成 HTTPS/正式签名/隐私材料。
 
 ## 签名情况
 

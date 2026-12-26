@@ -163,16 +163,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 - 注册、登录、失败计数、锁定、创建/撤销会话都在事务内处理；密码哈希/盐/随机令牌不以明文落库。
 - 角色管理操作在事务中检查调用者、目标账号、最后一个系统管理员约束和社团委派约束，再更新 `users.role` / `club_admins`。角色/委派不存入会话，下一次请求按数据库实时读取。
 - `PRAGMA foreign_keys=ON`；`sqlite3_busy_timeout` 设为 5 秒。认证相关 SQL 使用 `?` 参数绑定；旧业务查询仍有转义后的 SQL 字面量，尚未完成全量参数化重构。
-- SQLite 是**本机单文件**数据库，不是云数据库；服务进程循环逐个处理连接（单线程），不是高并发/多实例架构。
+- SQLite 是**本机单文件**数据库，不是云数据库。2026-12-26 起服务改为固定 Worker 池 + 有界队列，每个 Worker 独占 SQLite 连接，启用 WAL；不是多实例架构。写事务仍由一个 SQLite 单写者串行执行，锁等待超时返回 503 `service_busy`，队列满返回 503 `server_busy`。
 
 ## 边界
 
-- 只有账号密码登录，没有 TLS/HTTPS、云部署、OAuth/OIDC、MFA、短信/邮箱验证、验证码、限期改密或密码找回；`CAMPUS_BIND=0.0.0.0` 时不能传敏感数据。
+- 只有账号密码登录，没有已完成的 TLS/HTTPS/云部署，也没有 OAuth/OIDC、MFA、短信/邮箱验证、验证码、限期改密或密码找回；`CAMPUS_BIND=0.0.0.0` 时不能传敏感数据。生产部署参考仓库根 `docs/DEPLOYMENT.md`。
 - 密码学依赖 Windows CNG；SQLite 依赖 `winsqlite3.dll`；移植 Linux 需要替换链接和动态库。
-- 单线程请求循环，会话表/审计表没有清理任务，没有限流中间件、幂等键、请求体 JSON 解析、数据库迁移工具、备份或监控。
+- 固定 Worker 池 + 有界队列 + WAL；会话表/审计表没有清理任务，没有 IP 限流、幂等键、请求体 JSON 解析、数据库迁移工具或监控；一次性在线备份脚本见根 `scripts/backup-db.mjs`。
 - App 令牌仅使用 Asset Store Kit（当前 unsigned 调试包上实测可用）；令牌本身是 bearer 凭证，泄露即代表会话；不提供设备管理/多端登出。
-- 没有撤销清退/申诉/通知，没有账号删除/禁用/创建后台、社团改名/修改/恢复、活动编辑/审核；历史报名无分页/导出、不能恢复报名；没有消息、统计、签到、上传功能。
-- 20 请求测试不是压测，不能宣称“50 人并发通过”或“0 超卖由云数据库集群保证”。
+- 没有撤销清退/申诉/通知，没有账号禁用/创建后台、社团改名/修改/恢复、活动编辑/审核；已有自助账号注销（匿名保留历史报名）；历史报名无分页/导出、不能恢复报名；没有消息、统计、签到、上传功能。
+- 20 请求测试是业务正确性回归；另有本机 50 并发抢 10 名额回归（8 Worker、3 轮，10 成功/40 满员/0 异常，p95 79–113ms）。这不等于公网 SLA、持续吞吐或真机压力测试。
 
 ## 测试
 
@@ -180,12 +180,22 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
-node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs
+node --test tests/http-api.test.mjs tests/auth-security.test.mjs tests/roles-removal.test.mjs tests/production-mode.test.mjs
 node --test tests/campus-models.test.mjs
 node scripts/verify-static.mjs
+node scripts/load-signup.mjs
 ```
 
 - `http-api.test.mjs`（11 项）：业务回归、发布、名单、并发、唯一索引、重置、持久化。
 - `auth-security.test.mjs`（7 项）：只存密码/令牌哈希、401/旧登录/冒用身份、错误密码与锁定、注册、登出/过期、仅系统管理员重置、v2→v3 迁移。
 - `roles-removal.test.mjs`（8 项）：严格等级继承与多社团管理、发布目标社团授权、角色/委派管理与最后系统管理员、名单与清退授权、清退时间窗/再报名限制、系统管理员创建社团及其委派/发布链路、解散社团的级联删除与角色降级、管理员历史报名查询的权限/范围/筛选/多次报名流水。
-- 合计 **26 项通过**；另有 `verify-static.mjs` **71 项检查**。测试均带实际 PBKDF2（600,000 次），耗时主要为哈希计算，不是性能基准。
+- `production-mode.test.mjs`（2 项）：生产模式拒绝无管理员引导启动、禁种子/禁重置、最后管理员保护、错误注销密码不退出、注销后会话失效并匿名保留历史。
+- 四文件合计 **28 项通过**；加模型测试共 **30 项**，另有 `verify-static.mjs` **72 项检查**、`load-signup.mjs` 本机 50 并发正确性回归。测试均带实际 PBKDF2（600,000 次），耗时主要为哈希计算，不是性能基准。
+
+## 2026-12-26 上架准备补充
+
+- 并发：`main()` 把已接受连接投入 `ArrayBlockingQueue<TcpSocket>`（`CAMPUS_QUEUE_CAPACITY`，默认 64），8 个 Worker 线程（`CAMPUS_WORKERS`，默认 8）各自持有 `CampusService`/`SqliteDb`；`SqliteDb.init` 对每个连接设置 `foreign_keys=ON`、`synchronous=NORMAL`、`busy_timeout=5000`，主启动器 bootstrap 后启用 WAL。队列满时同步返回 503。
+- `POST /api/account/delete`：需要 Bearer，表单字段 `password`；校验当前密码后事务内清空该用户的 `club_admins`、`auth_sessions`、`auth_credentials`、`auth_events`，把 `users.name/student_id/college` 替换为 `已注销用户`/`deleted_<id>_<time>`/`已注销`，角色置 `student`；`signups` 行保留以便匿名历史，原学号/姓名不可再检索或登录。最后一名系统管理员注销返回 409 `last_system_admin`。错误密码返回 400 `confirmation_failed` 且不清当前会话；连续错 5 次按原锁定规则返回 429。
+- 生产模式：`CAMPUS_ENV=demo`（默认，保持种子行为）或 `production`。production 空库无种子，必须配置 `CAMPUS_BOOTSTRAP_ADMIN_ID`、`CAMPUS_BOOTSTRAP_ADMIN_PASSWORD`（12–128 字符，不能为演示密码/与账号相同），可选 `CAMPUS_BOOTSTRAP_ADMIN_NAME`、`CAMPUS_BOOTSTRAP_ADMIN_COLLEGE`；已有用户后不再引导。`POST /api/reset` 在 production 返回 404。snapshot 新增 `productionMode: true|false`。
+- 请求日志：`CAMPUS_HTTP <method> <path> <status> <ms>`；不记录 query、请求体、token 或密码。
+- 仍未完成：全量 SQL 参数化、IP rate limiting、真正优雅关闭与深健康检查。详细部署/备份/上架检查见仓库根 `docs/DEPLOYMENT.md`、`docs/RELEASE_CHECKLIST.md`。
