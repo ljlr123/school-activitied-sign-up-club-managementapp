@@ -1,6 +1,6 @@
 # 正式上架部署（公网 HTTPS）
 
-更新时间：2026-12-26。**代码和部署模板已准备，但是否已经真正上线取决于外部资源**：云主机、域名、证书、正式签名、应用市场主体和审核。不能因为本文件存在就宣称“已上架”。
+更新时间：2026-12-28。**代码、模板和临时公网部署已落地**：当前 ECS `47.109.198.253` 通过 Caddy + Let's Encrypt 短期 IP 证书提供 `https://47.109.198.253`（自动续期）。正式上架仍需要备案域名、正式签名、应用市场主体和审核；不能因为本文件存在就宣称“已上架”。实际部署验证见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 目标形态
 
@@ -98,7 +98,7 @@ Get-NetTCPConnection -State Listen -LocalPort 18080
 ## 3. App 发布地址与发布包
 
 - `app/entry/src/main/ets/config/AppConfig.ets` 的 `DEVELOPMENT_API_BASE_URL` 保持 `http://127.0.0.1:18080`（模拟器 + hdc rport）。
-- 把 `RELEASE_API_BASE_URL` 改成 `https://api.<你的域名>`。当前代码里的 `api.example.invalid` 是有意的占位地址，**不能带着它提交**。
+- `RELEASE_API_BASE_URL` 当前已指向临时 `https://47.109.198.253`（IP 证书）。有备案域名后请改成 `https://api.<你的域名>`；IP 证书是短周期临时方案，不是正式备案域名的替代品。
 - `AppConfig` 根据 Hvigor 生成的 `BuildProfile.DEBUG` 自动选地址，不需手工改 `CampusStore`。
 - 在 `app` 目录用 `devecocli build --product default --modules entry --build-mode release` 构建 release 包；必须换成华为开发者账号的正式 release 证书/Profile 并绑定真机验证，不能拿模拟器 debug 签名 HAP 当正式包。
 - 正式包提交前，按 `docs/RELEASE_CHECKLIST.md` 处理包名、签名、隐私政策、审核账号和备案等外部事项。

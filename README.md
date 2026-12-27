@@ -9,7 +9,7 @@
 ```text
 HarmonyOS App（ArkTS/ArkUI）
    学生活动 / 我的报名 / 社团工作台 / 系统管理（角色与委派）
-        │  AppConfig.ets：debug=127.0.0.1:18080；release=https://api.<域名>
+        │  AppConfig.ets：debug=127.0.0.1:18080；release=https://47.109.198.253（临时 IP HTTPS）
         │  CampusStore.ets：@kit.NetworkKit HTTP JSON + Bearer 会话 + 请求序号
         │  @kit.AssetStoreKit：只保存会话令牌
         ▼  开发：hdc rport tcp:18080 tcp:18080；生产：HTTPS 反向代理
@@ -128,6 +128,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 - 管理员界面分层与社团解散验证：`人员管理` 的“社团管理员”4 人（含系统管理员）、“一般人员”33 人，搜索 `20241001` 只剩王同学；`社团管理 > 已有社团` 显示 3 个社团及各自“已任命 1 人”状态，可按管理员查询。`设立社团` 创建“临时验证社团”后列表变 4 个且显示“尚未任命”；通过 `管理任命` 查询并任命王同学，状态变为“已任命 1 人”。点击“解散该社团”显示确认区（0 个活动、0 条报名、1 项任命），确认后社团回到 3 个、王同学角色回到 `student`；级联删除活动和报名由自动化覆盖。
 - 历史报名查询验证：系统管理员一级页显示 3 个历史活动（按开始时间倒序），搜索“摄影”只剩 1 个；点“查询报名”进入二级页仅显示秋日校园摄影展的 24 条记录。再次对王同学构造“报名→取消→再次报名→被清退”后，进入程序设计大赛二级页显示 34 条，顶部两条依次为已清退（含清退时间和操作人余老师）和已取消；状态筛选“已取消”只剩 1 条。社团管理员李同学一级页只显示被委派的程序设计大赛，二级页同样只显示该活动；普通学生没有入口且 API 返回 403。二级页返回一级页保留活动筛选，一级页返回系统管理/社团工作台。
 - 旧数据库迁移验证：v2 数据库升级到 v3 后旧角色映射为社团管理员、旧 `leader_id` 回填、原活动和报名保留、认证凭据可用于登录。
+- **2026-12-28 实际 ECS 部署验证**：阿里云 ECS `47.109.198.253`（Windows Server 2022 Datacenter，2 vCPU / 约 2GB 内存，40GB 系统盘）已部署 `C:\campus`。`CampusServer`、`CampusCaddy` 为开机任务，`CampusBackup` 每日 03:30；Caddy 2.11.9 反代 127.0.0.1:18080，以 Let's Encrypt 的短周期 IP 证书提供 `https://47.109.198.253`。外网 GET `/api/health` 200、无令牌 `/api/snapshot` 401、管理员 HTTPS 登录/登出成功；重启后 32 秒健康恢复，两任务均为 Running。该证书目前有效期至 2027-01-03，由 Caddy 自动续期；这是临时 IP HTTPS，**不是已备案的正式域名**。
 - 更详细的命令结果、端到端步骤、修复的问题和未验证内容见 [docs/VERIFICATION.md](docs/VERIFICATION.md)；演示口径见 [docs/DEMO.md](docs/DEMO.md)。
 
 ## 当前边界
@@ -136,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 
 **没有实现 / 不能宣称**：
 
-- 没有 HTTPS/TLS、云部署、PostgreSQL/GaussDB、多实例、数据库连接池、数据库迁移工具、监控中间件或生产级审计；已提供 Windows + Caddy 的部署模板、HTTPS 反向代理说明和 `scripts/backup-db.mjs` 一次性备份脚本；没有已完成公网域名/证书/云主机或正式发布签名；
+- 已部署阿里云 ECS Windows Server 2022（2C2G）并启用 Caddy HTTPS（Let's Encrypt 短周期 IP 证书，自动续期）；仍没有正式备案域名、PostgreSQL/GaussDB、多实例、数据库连接池、数据库迁移工具、监控中间件或生产级审计；没有正式发布签名；
 - 服务已实现固定 Worker 池 + 有界队列 + 每 Worker 独立 SQLite 连接 + WAL，并在本机用 50 并发抢 10 名额验证过正确性；单进程 SQLite 仍然是单写者，不能理解为多实例或生产级吞吐保证，也未在公网/真机压力测试；
 - 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、账号禁用、管理员建号后台；已完成账号自助注销（历史报名匿名保留）；
 - 没有撤销清退、清退理由/申诉/通知、签到、统计、导出、搜索筛选、上传或离线缓存；历史报名只能只读查询，没有分页、导出或恢复报名；活动不能编辑/下架/删改；社团可以设立、任命管理员和解散，但不能改名/修改或恢复，解散会永久删除其活动和报名记录；
@@ -151,7 +152,7 @@ app/
   AppScope/                                 应用级配置、图标、名称
   entry/src/main/ets/
     domain/CampusModels.ts                   接口类型 + 活动阶段展示函数（非业务规则源）
-    config/AppConfig.ets                    开发/发布 API 地址；发布地址待填写正式域名
+    config/AppConfig.ets                    开发=127.0.0.1:18080；发布=当前临时 https://47.109.198.253
     store/CampusStore.ets                    HTTP + Bearer + Asset Store Kit 会话、请求序号、注销、角色/委派/创建/解散/清退/历史查询调用
     pages/Index.ets                          登录/注册/广场/详情/我的报名/社团工作台/发布/名单/系统管理
     entryability/EntryAbility.ets           启动并载入首页（init 中尝试恢复令牌）

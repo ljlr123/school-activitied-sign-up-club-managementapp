@@ -121,16 +121,27 @@
 
 ### 客户端与配置
 
-- 新 `app/entry/src/main/ets/config/AppConfig.ets` 通过 `BuildProfile.DEBUG` 选择：开发 `http://127.0.0.1:18080`，发布 `https://api.example.invalid`。**发布必须先把占位地址改成真实 HTTPS 域名。**
+- 新 `app/entry/src/main/ets/config/AppConfig.ets` 通过 `BuildProfile.DEBUG` 选择：开发 `http://127.0.0.1:18080`；2026-12-26 时发布地址还是 `https://api.example.invalid` 占位，2026-12-28 已改为临时公网 IP HTTPS `https://47.109.198.253`。正式上架仍应换成备案域名。
 - `CampusStore.ets` 每次请求带递增序号；`applySnapshot` 仅在序号大于已应用序号时更新快照；登出/401 推进已应用序号，使旧响应不能覆盖登出态。该逻辑经 ArkTS Debug 构建通过，未新增自动化的 UI 并发用例。
 - 2026-12-26 运行 `scripts/build-app.ps1`：`BUILD SUCCESSFUL`（8 秒 739 毫秒，调试签名），新产物 `entry-default-signed.hap` 859,946 字节 / unsigned 820,019 字节；随后对 signed HAP 执行 `hap-sign-tool.jar verify-app` 返回 `verify-app success`（debug Profile 仍只绑定当前模拟器）。**没有安装到模拟器/真机，也没有据此声称 UI 手动验收通过。**
 - 请求日志 `CAMPUS_HTTP <method> <path> <status> <ms>` 已加入；不打印 query、请求体、token 或密码。
 - `scripts/run-server-production.ps1` 用临时 production env/DB 做过烟测：Windows PowerShell 5 可解析，服务在 127.0.0.1:18493 健康响应，引导管理员可登录且 snapshot.productionMode=true；没有连接真实域名或公网。
 - `scripts/backup-db.mjs` 对演示库副本做过烟测：`VACUUM INTO` 生成的备份 `PRAGMA integrity_check=ok`；没有执行真实恢复演练。
 
-### 未验证/仍待完成
+### 未验证/仍待完成（截至 2026-12-26；12-28 的实际部署见下节）
 
 - 正式公网域名、DNS、云主机、HTTPS 证书、Windows 服务和 Caddy 启动；只在仓库提供了模板与脚本。
 - 正式 release 证书/Profile、真机安装、真机 Asset Store 会话恢复、应用市场审核/备案；当前签名包仍是绑定模拟器的 debug signed HAP。
 - 正式隐私政策的运营主体、邮箱和发布日期未填写；`docs/PRIVACY_POLICY.md` / `USER_AGREEMENT.md` 是待定稿模板。
 - 应用层 IP rate limiting、完整 SQL 参数化、真正优雅关闭与深健康检查未在本轮完成；`README.md` 和 `docs/RELEASE_CHECKLIST.md` 已列出。
+
+## 2026-12-28 实际 ECS 公网部署与验证
+
+- 实际主机：阿里云 ECS `47.109.198.253`，主机名 `LJLRSERVER`，Windows Server 2022 Datacenter（10.0.20348），2 个逻辑处理器，约 1.9GB 总内存，C 盘 40GB。刚启动时可用物理内存约 100MB；部署 Caddy 后一次重启测得可用约 775MB，`campus_server` 常驻约 13–15MB，Caddy 约 33MB。2C2G 能跑，但仍需继续看内存。
+- 远端目录：`C:\campus\`，包含 `cangjie_server\build\campus_server.exe`、`cangjie\runtime\lib\windows_x86_64_cjnative`、`scripts\`、`deploy\server.env`、`logs\`、`backups\`。
+- 生产模式：新建生产库 `C:\campus\data\campus.db`，唯一初始管理员工号 `20261227001`。首次启动验证 `login.ok=True`、`role=system_admin`、`productionMode=True`、`clubs=0`、`activities=0`、无令牌 `/api/snapshot` 返回 401。首个启动成功后已从 `server.env` 删除所有 `CAMPUS_BOOTSTRAP_ADMIN_*` 行并重启；再次登录成功。
+- 开机自启：任务计划 `CampusServer` 以 SYSTEM 运行 `C:\campus\scripts\run-server-task.cmd`。实测 `Restart-Computer -Force` 后约 32 秒 HTTPS 健康检查恢复 200，任务状态 Running。`CampusBackup` 每日 03:30，`LastTaskResult=0`，`NextRunTime=2026-12-28 03:30:30`；手动生成的 `campus-20261227-232157.db` 为 81920 字节，SQLite `PRAGMA integrity_check=ok`。备份保留最近 14 份，尚未做完整恢复演练。
+- 公网 HTTPS：使用 Caddy 2.11.9（官方 GitHub release SHA-512 与 checksums.txt 吻合）作为反向代理，本地监听 `127.0.0.1:18080` 不变。`sslip.io` 域名在 HTTP 80 被阿里云的“Non-compliance ICP Filing”拦截，ACME HTTP-01 失败，因此没有采用该域名。
+- 最终临时方案：Caddy 配置 `https://47.109.198.253` + `default_sni 47.109.198.253` + Let's Encrypt `shortlived` profile，成功签发公网 IP 证书（SAN 为 IP `47.109.198.253`，issuer Let's Encrypt，有效期 2026-12-27T15:41:30Z 至 2027-01-03T07:41:29Z），Caddy 自动续期。任务 `CampusCaddy` 已设为开机自启且重启后 Running。HTTP 请求返回 308 到 HTTPS；`GET https://47.109.198.253/api/health` 200、未授权 `/api/snapshot` 401、管理员 HTTPS 登录/登出成功、带 Bearer 的 snapshot 成功。
+- 远程管理：按用户要求尝试 WinRM 后因本机客户端权限/凭据问题暂未使用；最终启用 Windows OpenSSH Server，使用 ed25519 公钥认证，安全组 22/5985 都只放当前管理出口 IP `1.85.33.71/32`。SSH 公钥登录验证成功，随后 WinRM 服务停止并设为 Disabled。私钥只在被本地 `.git/info/exclude` 排除的 `reports/deploy-key/` 中，未进 Git。
+- 仍未完成/不代表已完成：没有正式 ICP 备案域名，当前 IP 证书是临时方案；没有正式 release 签名、真机安装验证、隐私政策定稿、应用市场材料或审核；没有恢复演练、公网压测、IP rate limiting 或完整 SQL 参数化。2C2G 内存余量小，不能据此宣称长期稳定。

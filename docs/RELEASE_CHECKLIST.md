@@ -1,6 +1,6 @@
 # 正式上架阻断项与提交清单
 
-更新时间：2026-12-26。标记 `[x]` 的是本仓库已完成并有本机验证；`[ ]` 需要你提供资源或完成外部操作。
+更新时间：2026-12-28。标记 `[x]` 的是已完成并验证；`[ ]` 仍需你提供资源或完成外部操作。
 
 ## 本仓库已完成
 
@@ -10,21 +10,24 @@
 - [x] 50 并发抢 10 名额本机回归：3 轮均 10 成功、40 名额已满、0 异常；p95 约 82.68–96.54ms（`scripts/load-signup.mjs`，`CAMPUS_WORKERS=8`）。
 - [x] `CAMPUS_ENV=production`：不播种子、不设默认密码、首次空库需要管理员引导变量、`/api/reset` 404、snapshot 带 `productionMode`，App 隐藏演示重置卡片。
 - [x] 账号自助注销 API 与“隐私与账号”入口；错误密码不触发 401 退出；账号注销后会话失效、凭据/委派删除、历史报名匿名保留。
-- [x] 开发/发布 API 地址分离：`AppConfig.ets` 使用 `BuildProfile.DEBUG`，发布地址为 `https://api.example.invalid` 占位。
+- [x] 开发/发布 API 地址分离：`AppConfig.ets` 使用 `BuildProfile.DEBUG`，当前发布地址为 `https://47.109.198.253`（临时 IP HTTPS）。
 - [x] 请求序号：旧响应不能覆盖较新的本地快照。
 - [x] 请求访问日志含 method/path/status/耗时，不打印 query、令牌、密码或请求体。
 - [x] HTTPS 反向代理模板、生产 env 模板、生产启动脚本、VACUUM INTO 备份脚本与部署文档。
 - [x] 本机 Debug App 构建成功（2026-12-26，`devecocli build`）。
 - [x] 本机自动化：30 项通过（含新增生产/注销 2 项）、模型 2 项通过、静态检查 72 项通过。
+- [x] 已在阿里云 ECS Windows Server 2022（`47.109.198.253`，2C2G/40GB）部署 `C:\campus`：生产模式、干净数据库、唯一初始管理员、`CampusServer` 开机任务、重启后自动恢复。
+- [x] Caddy 2.11.9 HTTPS：Let's Encrypt 公网 IP 短周期证书（当前有效期至 2027-01-03，由 Caddy 自动续期）；HTTP→HTTPS 308，GET `/api/health` 200、未授权 401、管理员 HTTPS 登录/登出通过。
+- [x] `CampusBackup` 每日 03:30 备份任务：手动/计划任务 `LastTaskResult=0`，保留 14 份，备份经 `PRAGMA integrity_check=ok`。
+- [x] 通过 OpenSSH Server 公钥登录，安全组 22/5985 只对当前管理 IP 开放；WinRM 已停止并禁用。
 
 ## 必须由你提供或完成的上架阻断项
 
-- [ ] 云主机（Windows；当前服务依赖 winsqlite3/CNG）和长期在线运行方式。
-- [ ] 正式域名与 DNS 解析；把 `AppConfig.ets` 的 `RELEASE_API_BASE_URL` 从 `api.example.invalid` 改为真实 HTTPS API；把 `Caddyfile.example` 中域名替换为真实域名。
-- [ ] Caddy 申请到有效证书，`https://api.<域名>/api/health` 正常，HTTP 跳 HTTPS，公网看不到 18080。
-- [ ] 生产环境首次启动使用 `CAMPUS_BOOTSTRAP_ADMIN_*` 创建唯一初始管理员；成功后清空引导密码并从备份恢复方案保存管理员凭据。
-- [ ] 用 production 模式重新建立干净数据库，**不要复制演示数据库/演示账号**。
-- [ ] 备份任务计划和一次恢复演练；备份与数据库不在同一目录。
+- [x] 云主机：阿里云 ECS Windows Server 2022 Datacenter，2 vCPU / 约 2GB 内存（实际空闲内存少，继续观察）；已配置 `CampusServer`、`CampusCaddy` 开机自启。
+- [ ] 正式域名与 DNS 解析（当前只有临时 IP HTTPS；正式上架仍需备案域名）；把 `RELEASE_API_BASE_URL` 改为正式 HTTPS 域名。
+- [ ] 恢复演练：已手工验证备份文件可生成且 `integrity_check=ok`，尚未做完整停止-替换-重启的恢复演练。
+- [x] 生产环境首次启动使用 `CAMPUS_BOOTSTRAP_ADMIN_*` 创建唯一初始管理员；成功后清空 `server.env` 中的引导变量。
+- [x] 用 production 模式重新建立干净数据库，**没有复制演示数据库/演示账号**（空库时 clubs=0、activities=0）。
 - [ ] 包名/`vendor`：当前 `com.example.campushub` / `example`，必须改为开发者账号下拥有的唯一标识；修改后需重新生成签名和确认无旧包冲突。
 - [ ] 正式版本 `versionName`/`versionCode` 和商店展示材料。
 - [ ] 华为开发者账号的正式 release 证书与 Profile；不能使用仅绑定模拟器 UDID 的 debug signed HAP。
