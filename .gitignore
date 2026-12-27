@@ -45,3 +45,6 @@ deploy/backups/
 *.p7b
 *.cer
 *.csr
+
+# Local-only workspace material (reports, project plans, keys, deployment kits)
+local-only/

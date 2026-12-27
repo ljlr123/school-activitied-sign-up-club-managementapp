@@ -2,7 +2,7 @@
 
 **可运行 MVP：HarmonyOS Stage App（ArkTS/ArkUI）+ 仓颉 HTTP + SQL 服务（SQLite）+ 账号认证、三级角色、多社团管理员与报名清退。**
 
-> `项目计划/` 里的开题/中期 PPT 和旧 README 是最初的规划材料。其中“30 个后台接口”“50 人并发抢名额已通过”“已经接入云数据库”等**不是当前成果**。本仓库的真实结果以本文件和 `docs/VERIFICATION.md` 为准。
+> 本机 `local-only/project-plan/`（不进 Git）里的开题/中期 PPT 和旧 README 是最初的规划材料。其中“30 个后台接口”“50 人并发抢名额已通过”“已经接入云数据库”等**不是当前成果**。本仓库的真实结果以本文件和 `docs/VERIFICATION.md` 为准。
 
 ## 当前架构
 
@@ -192,8 +192,16 @@ deliverables/
   campus-hub-signed-emulator.hap            本机签出的 debug HAP（绑定模拟器 UDID，gitignore，不随仓库分发）
   campus-server-cangjie.exe                 仓颉 HTTP+SQL 服务可执行文件副本（Windows）
   campus-core-cangjie.exe                   保留的纯内存 CLI 可执行文件副本
-项目计划/                                   历史开题/中期材料，仅作方案参考
+local-only/                                 Git 忽略，仅本机使用
+  reports/                                  中期报告等
+  project-plan/                             历史开题/中期材料，仅作方案参考
+  secrets/                                  部署私钥等（严禁提交）
+  deployment-kits/                          本地部署包、备份工具等
+  downloads/                                下载缓存
+  backups/                                  本地备份
 ```
+
+`local-only/` 已写入 `.gitignore`，不会进入 Git。`AGENTS.md` 是本机会话说明，不提交，已加入 `.git/info/exclude`。
 
 ## 可以怎样接着做
 
