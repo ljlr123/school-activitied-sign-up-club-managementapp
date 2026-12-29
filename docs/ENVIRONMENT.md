@@ -98,7 +98,7 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 - 仓库跟踪的 HAP 仍是 `deliverables/campus-hub-unsigned.hap`（本轮 789,849 字节），`scripts/build-app.ps1` 默认也会同时生成 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`；模拟器能安装 unsigned HAP。
 - 本机 `devecocli auth status` 已登录华为账号，`auth team list` 有团队。2026-12-23 在 `app` 目录执行 `devecocli signature generate --team-id <团队ID> --product default` 成功：写入本地 `app/build-profile.json5` 的 `signingConfigs`，在用户目录 `.ohos\config` 生成 `.p12/.csr/.cer/.p7b` 及 `material`。这一步不需要 DevEco Studio GUI，也不需要先连接真机。
 - 随后 `scripts/build-app.ps1` 构建出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 823,857 字节），并复制为 `deliverables\campus-hub-signed-emulator.hap`（被 `.gitignore` 的 `*.hap` 规则忽略，不随仓库分发）。
-- 官方 `hap-sign-tool.jar` 验证通过：`verify-app success`、`verify-profile verifiedPassed=True`；Profile 类型 `debug`，包名 `com.example.campushub`，有效期 2026-12-23 至 2027-12-23。
+- 官方 `hap-sign-tool.jar` 验证通过：`verify-app success`、`verify-profile verifiedPassed=True`；Profile 类型 `debug`，有效期 2026-12-23 至 2027-12-23。该验证针对改包名前的旧构建；2026-12-30 已统一改为 `com.ljlr123.campushub` / vendor `ljlr123`，必须重新生成签名并构建验证。
 - **该 Profile 的 `device-ids` 只有一个，且等于当前模拟器 `127.0.0.1:5555` 的 UDID**（用 `hdc shell bm get --udid` 对比过）。所以这个 signed HAP 是绑定当前模拟器的调试包，不是通用真机包。
 - `hdc -t 127.0.0.1:5555 install -r` 覆盖模拟器上已有 unsigned 安装时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`；没有执行卸载重装，所以 signed HAP 的安装、启动和签名后的 Asset Store Kit 行为都尚未验证。
 - **没有真机签名/安装**；真机需要连接 USB 并开启调试后，在 `app` 目录重新执行 `signature generate`（使 Profile 绑定该真机 UDID；必要时 `--force`）再构建，或走 AppGallery Connect 手动调试/发布证书流程。

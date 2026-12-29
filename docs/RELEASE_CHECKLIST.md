@@ -28,7 +28,8 @@
 - [ ] 恢复演练：已手工验证备份文件可生成且 `integrity_check=ok`，尚未做完整停止-替换-重启的恢复演练。
 - [x] 生产环境首次启动使用 `CAMPUS_BOOTSTRAP_ADMIN_*` 创建唯一初始管理员；成功后清空 `server.env` 中的引导变量。
 - [x] 用 production 模式重新建立干净数据库，**没有复制演示数据库/演示账号**（空库时 clubs=0、activities=0）。
-- [ ] 包名/`vendor`：当前 `com.example.campushub` / `example`，必须改为开发者账号下拥有的唯一标识；修改后需重新生成签名和确认无旧包冲突。
+- [x] 包名/`vendor`：2026-12-30 已统一改为 `com.ljlr123.campushub` / `ljlr123`。
+- [ ] 用新包名为调试包重新生成签名并构建；旧签名与旧 HAP 不再适用，需确认安装无旧包冲突并重新验证。
 - [ ] 正式版本 `versionName`/`versionCode` 和商店展示材料。
 - [ ] 华为开发者账号的正式 release 证书与 Profile；不能使用仅绑定模拟器 UDID 的 debug signed HAP。
 - [ ] release HAP 通过 `verify-app`；在至少一台真机安装并验证注册、登录、HTTPS 网络、报名/取消、管理员、注销、强停后 Asset Store 会话恢复。
