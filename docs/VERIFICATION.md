@@ -152,7 +152,7 @@
 - 重签前把旧本机 `build-profile.json5` 和 `.ohos\config` 签名材料备份到 `local-only/backups/signing-before-rename-20261230-003120`（该目录被 `.gitignore` 排除）。使用已登录的华为开发者账号执行 `devecocli signature generate --team-id <team-id> --product default --force`，自动重写本机签名配置，没有改远程服务器和数据库。
 - 2026-12-30 执行 `scripts/build-app.ps1`：`BUILD SUCCESSFUL in 7 s 796 ms`，新产物 `entry-default-signed.hap` 859,946 字节、`entry-default-unsigned.hap` 820,027 字节。signed HAP 的 SHA-256 为 `9E33620F16F05AAB9DE96D5E8C61CE990220A1AC998F673715B57552AB66F187`。`pack.info` 的 `summary.app.bundleName` 已变为 `com.ljlr123.campushub`。
 - 官方 `hap-sign-tool.jar verify-app` 返回 `verify-app success`，`verify-profile` 返回 `verifiedPassed=True` / `verify-profile success`；提取的 Profile 显示 `bundle-name=com.ljlr123.campushub`、类型 `debug`、有效期 2026-12-29 16:24:55 至 2027-12-29 16:24:55。旧签名和旧 HAP 对新包名不再适用。
-- **未完成安装验证**：启动 CampusPhone 失败，报错 `The system image file HarmonyOS 7.0.0(26.0.1) cannot be found, download it again.`；因此虽然新 HAP 已构建和通过签名校验，尚未安装到模拟器，也没有重新做登录/会话/界面验证。旧 nova 5i Pro 是 Android 10/EMUI 13（ADB device），不是 HarmonyOS NEXT，不能作为本 HAP 的真机。
+- **当时的未完成状态（后来已完成，见下）**：启动 CampusPhone 失败，报错 `The system image file HarmonyOS 7.0.0(26.0.1) cannot be found, download it again.`；旧 nova 5i Pro 是 Android 10/EMUI 13（ADB device），不是 HarmonyOS NEXT，不能作为本 HAP 的真机。
 
 ## 2026-12-30 发布证书与 Release HAP
 
@@ -160,4 +160,6 @@
 - 本机 `app/build-profile.json5` 增加 `release` signingConfig 和 `release` product（debug 配置保留）；hvigor 要求密码为 devecocli 的 AES-128-GCM 加密十六进制格式，因此按同一格式在 Release 签名目录生成 `material` 并写入加密后的 store/key password。密码明文和 material 只在 `local-only`，不入 Git。
 - `devecocli build --product release --modules entry --build-mode release`：`BUILD SUCCESSFUL in 2 s 816 ms`。产物 `app/entry/build/release/outputs/default/entry-default-signed.hap`，371,848 字节，SHA-256 `855086FEB10705DD8FA7BA1BD5AC7B2DE169DDFBD323200384AC7CFC99ACDEAA`。
 - `hap-sign-tool.jar verify-app` 返回 `verify-app success`，`verify-profile` 返回 `verifiedPassed=True`；Profile 类型 `release`、bundleName `com.ljlr123.campushub`、distribution `app_gallery`。Release signed HAP 已复制到 `deliverables/campus-hub-signed-release.hap`（`*.hap` 规则例外，可随仓库交付）。
-- 尚未在任何真机、云手机或模拟器安装此 Release HAP（模拟器镜像缺失，真机仅 Android/EMUI），因此没有把签名校验说成运行验证或上架完成。
+- 2026-12-30 重新下载已通过的 HarmonyOS 7.0.0(26.0.1) phone 镜像（Software Version 7.0.0.131；旧 7.0.0.130 目录改名备份保留）并启动 CampusPhone。Release HAP 安装成功，启动到登录页；`hdc fport ls` 为空（没有本地端口转发）。在 Release 构建上用生产管理员 `20261227001` 登录 `https://47.109.198.253` 成功，首页显示“系统管理员 · 系统管理”和“全部活动 0”（生产库为空），随后“系统管理”页能加载用户列表；`aa force-stop` 后重启仍然保持登录，说明 Release 签名包下 Asset Store 会话恢复可用。
+- 截图：[安装后登录页](screenshots/2026-12-30-release-install-login.png)、[Release 公网登录成功](screenshots/2026-12-30-release-login-success.png)、[强停重启后仍登录](screenshots/2026-12-30-release-session-restore.png)、[系统管理页](screenshots/2026-12-30-release-admin.png)。
+- 本轮只验证了登录、首页、系统管理页、强停会话恢复和公网 HTTPS；没有在生产库创建社团/活动或用学生账号走报名/取消，也没有在 HarmonyOS NEXT 真机或云手机安装，仍不能宣称上架或真机验证完成。

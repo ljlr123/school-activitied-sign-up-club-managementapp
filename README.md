@@ -141,8 +141,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 - 服务已实现固定 Worker 池 + 有界队列 + 每 Worker 独立 SQLite 连接 + WAL，并在本机用 50 并发抢 10 名额验证过正确性；单进程 SQLite 仍然是单写者，不能理解为多实例或生产级吞吐保证，也未在公网/真机压力测试；
 - 没有 OAuth/OIDC/统一身份、短信/邮箱验证、验证码、防机器人、密码找回、修改密码页面、强制首次改密、账号禁用、管理员建号后台；已完成账号自助注销（历史报名匿名保留）；
 - 没有撤销清退、清退理由/申诉/通知、签到、统计、导出、搜索筛选、上传或离线缓存；历史报名只能只读查询，没有分页、导出或恢复报名；活动不能编辑/下架/删改；社团可以设立、任命管理员和解散，但不能改名/修改或恢复，解散会永久删除其活动和报名记录；
-- Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；如果在当前 unsigned 调试包或改签名后 ASSET 不可用，应用仍可登录但只能保持内存会话（会话恢复只在先前 unsigned 模拟器包上验证过，signed 包尚未安装验证）；
-- 已生成 Release 签名的 HAP 并通过 `verify-app`/`verify-profile`（类型 `release`、bundleName `com.ljlr123.campushub`、`app_gallery`），但尚未在任何真机或云手机安装验证；当前也没有可用的 CampusPhone 镜像，debug 新包名尚未安装验证。
+- Token 在 Asset Store Kit 里，依赖设备锁屏/应用身份机制；2026-12-30 已在 CampusPhone 上对 Release 签名包验证登录、强停后会话恢复；真机仍未验证。
+- 已生成 Release 签名的 HAP 并通过 `verify-app`/`verify-profile`（类型 `release`、bundleName `com.ljlr123.campushub`、`app_gallery`）；2026-12-30 在 CampusPhone 模拟器安装成功，用生产管理员登录公网 HTTPS 后端、强停后保持登录、系统管理页加载均通过；尚未在 HarmonyOS NEXT 真机或云手机验证。
 - 认证相关 SQL 使用参数绑定；旧业务 SQL 仍是转义字面量，尚未完成全量参数化重构。
 
 ## 代码结构
