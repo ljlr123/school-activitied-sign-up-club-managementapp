@@ -195,6 +195,11 @@ if (fs.existsSync(index)) {
     'Index.ets 没有接入多角色入口、清退确认或系统管理操作');
   check(text.includes('formClubId') && text.includes('this.managedClubs'),
     'Index.ets 没有发布时可选择目标社团');
+  check(text.includes('@Builder MainNav') && text.includes('@Builder MainTab') &&
+    text.includes('openMainTab(tabKey') && text.includes("this.MainTab('home'") &&
+    text.includes("this.MainTab('mine'") && text.includes("this.MainTab('manage'") &&
+    text.includes("this.MainTab('admin'") && !text.includes('RoleNavBar') &&
+    !text.includes('StudentNav'), 'Index.ets 底部角色页签未统一或仍保留旧顶部导航');
 }
 
 const serverSource = path.join(root, 'cangjie_server/src/main.cj');
@@ -223,6 +228,16 @@ if (fs.existsSync(serverSource)) {
   check(text.includes('/api/roster/remove') && text.includes('/api/admin/users/role') &&
     text.includes('/api/admin/clubs/admins') && text.includes('/api/admin/users'),
     '仓颉服务没有暴露清退与角色管理接口');
+  check(text.includes('func createClub(') && text.includes('func isValidHexColor(') &&
+    text.includes('club_created') && text.includes('"/api/admin/clubs"'),
+    '仓颉服务没有系统管理员创建社团接口或主题色校验');
+  check(text.includes('func dissolveClub(') && text.includes('club_dissolved') &&
+    text.includes('/api/admin/clubs/dissolve') && text.includes('DELETE FROM signups'),
+    '仓颉服务没有系统管理员解散社团接口或级联清理');
+  check(text.includes('func signupHistoryJson(') && text.includes('/api/signup-history') &&
+    text.includes('signupHistoryJson(auth.userId') &&
+    text.includes('SELECT club_id FROM club_admins WHERE user_id ='),
+    '仓颉服务没有管理员历史报名查询接口或社团范围过滤');
 }
 
 if (problems.length === 0) {

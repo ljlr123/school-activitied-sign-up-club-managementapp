@@ -88,17 +88,22 @@ $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
 
 - `scripts/build-server.ps1` 会寻找 `cjc.exe`、Windows Kits 下的 `um\x64\winsqlite3.lib` / `bcrypt.lib`，然后执行 `cjc ... -L <libdir> -l winsqlite3 -l bcrypt`。
 - 运行时需要 `C:\Windows\System32\winsqlite3.dll` 和 `bcrypt.dll`；运行脚本会把 Cangjie runtime 的 `lib\windows_x86_64_cjnative` 加入当前进程 PATH。
-- 默认数据库：`cangjie_server\data\campus.db`；服务默认绑定 `127.0.0.1`。可用 `CAMPUS_DB`、`CAMPUS_PORT`、`CAMPUS_BIND`、`CAMPUS_SEED_PASSWORD`、`CAMPUS_SESSION_TTL_HOURS` 覆盖；`run-server.ps1` 也支持 `-DbPath`、`-Port`。
+- 默认数据库：`cangjie_server\data\campus.db`；服务默认绑定 `127.0.0.1`。可用 `CAMPUS_DB`、`CAMPUS_PORT`、`CAMPUS_BIND`、`CAMPUS_SEED_PASSWORD`、`CAMPUS_SESSION_TTL_HOURS` 覆盖；`run-server.ps1` 也支持 `-DbPath`、`-Port`。2026-12-26 起可用 `CAMPUS_ENV=demo|production`、`CAMPUS_WORKERS`（默认 8）、`CAMPUS_QUEUE_CAPACITY`（默认 64）；生产首次建库用 `CAMPUS_BOOTSTRAP_ADMIN_*`。**生产启动、HTTPS、备份恢复和上架事项见 `docs/DEPLOYMENT.md`、`docs/RELEASE_CHECKLIST.md`。**
 - 数据库文件和 `cangjie_server\build\` 已加入 `.gitignore`。若服务正在运行，重新编译同路径 exe 可能因文件占用失败；先 Ctrl+C 停服务。
 - 第一次启动数据库为空时会建业务/角色 5 表（`users`/`clubs`/`activities`/`signups`/`club_admins`）+ 认证 3 表（`auth_credentials`/`auth_sessions`/`auth_events`），写入种子和种子账号凭据。旧 v2 库启动时自动迁移到 schema v3：角色枚举变为 `student`/`club_admin`/`system_admin`，旧的 `clubs.leader_id` 回填 `club_admins`，`signups` 增加 `removed` 状态与 `removed_at`/`removed_by`，原活动和报名保留。重置只能由系统管理员通过 `POST /api/reset` 或 App 的“系统管理”调用。
-- SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务只面向本机/模拟器演示。
+- SQLite 是本机单文件数据库（Windows 系统库），不是 PostgreSQL/GaussDB，也不是云数据库；服务默认只面向本机/模拟器演示。服务端已换成固定 Worker 池 + 有界队列 + 每 Worker 独立连接 + WAL；部署到公网主机前仍需按 `docs/DEPLOYMENT.md` 完成 HTTPS/正式签名/隐私材料。
 
 ## 签名情况
 
-- 没有配置正式签名材料；`signature generate` 需要可用的华为签名设备/资格，当前模拟器流程不需要它。
-- `devecocli build` 会提示 `Will skip sign 'hos_hap'`，并产出 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`（本轮约 0.6 MB）。
-- `devecocli run --device 127.0.0.1:5555 --module entry` 已实际安装、启动成功。
-- **没有在真机验证 unsigned HAP 的安装**；真机需要签名和对应的调试/发布证书。
+- 仓库跟踪的 HAP 仍是 `deliverables/campus-hub-unsigned.hap`（本轮 789,849 字节），`scripts/build-app.ps1` 默认也会同时生成 `app\entry\build\default\outputs\default\entry-default-unsigned.hap`；模拟器能安装 unsigned HAP。
+- 本机 `devecocli auth status` 已登录华为账号，`auth team list` 有团队。2026-12-23 在 `app` 目录执行 `devecocli signature generate --team-id <团队ID> --product default` 成功：写入本地 `app/build-profile.json5` 的 `signingConfigs`，在用户目录 `.ohos\config` 生成 `.p12/.csr/.cer/.p7b` 及 `material`。这一步不需要 DevEco Studio GUI，也不需要先连接真机。
+- 随后 `scripts/build-app.ps1` 构建出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 823,857 字节），并复制为 `deliverables\campus-hub-signed-emulator.hap`（被 `.gitignore` 的 `*.hap` 规则忽略，不随仓库分发）。
+- 官方 `hap-sign-tool.jar` 对 2026-12-30 新包名构建验证通过：`verify-app success`、`verify-profile verifiedPassed=True`；Profile 类型 `debug`，bundle-name 为 `com.ljlr123.campushub`，有效期 2026-12-29 至 2027-12-29。
+- **该 Profile 的 `device-ids` 只有一个，且等于当前模拟器 `127.0.0.1:5555` 的 UDID**（用 `hdc shell bm get --udid` 对比过）。所以这个 signed HAP 是绑定当前模拟器的调试包，不是通用真机包。
+- `hdc -t 127.0.0.1:5555 install -r` 覆盖模拟器上已有 unsigned 安装时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`；没有执行卸载重装，所以 signed HAP 的安装、启动和签名后的 Asset Store Kit 行为都尚未验证。
+- **没有真机签名/安装**；真机需要连接 USB 并开启调试后，在 `app` 目录重新执行 `signature generate`（使 Profile 绑定该真机 UDID；必要时 `--force`）再构建，或走 AppGallery Connect 手动调试/发布证书流程。
+- `app/build-profile.json5` 的签名配置（含本机路径等敏感信息）是未提交的本地改动，不能 `git add -A` 后推送；保留 `HEAD` 中的 `signingConfigs: []` 版本。`.p12/.p7b` 和 signed-emulator HAP 同样不应进入 Git。
+- unsigned 模拟器包已实际安装、启动成功；`devecocli run --device 127.0.0.1:5555 --module entry` 仍可用于 unsigned 流程。当前模拟器上仍保留原有 unsigned 安装。
 
 ## 已知的本机注意点
 

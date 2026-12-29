@@ -1,0 +1,44 @@
+﻿{
+  "users": 50,
+  "seats": 10,
+  "rounds": [
+    {
+      "round": 1,
+      "ok": 10,
+      "full": 40,
+      "other": 0,
+      "statusCounts": {
+        "200": 50
+      },
+      "p50Ms": 22.27,
+      "p95Ms": 82.68,
+      "maxMs": 138.0788
+    },
+    {
+      "round": 2,
+      "ok": 10,
+      "full": 40,
+      "other": 0,
+      "statusCounts": {
+        "200": 50
+      },
+      "p50Ms": 19.32,
+      "p95Ms": 96.54,
+      "maxMs": 165.16280000000006
+    },
+    {
+      "round": 3,
+      "ok": 10,
+      "full": 40,
+      "other": 0,
+      "statusCounts": {
+        "200": 50
+      },
+      "p50Ms": 25.63,
+      "p95Ms": 84.23,
+      "maxMs": 132.05819999999994
+    }
+  ],
+  "workers": 8,
+  "correct": true
+}

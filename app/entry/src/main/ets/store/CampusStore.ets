@@ -1,9 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { asset } from '@kit.AssetStoreKit';
-import { Activity, Club, CreateResult, OpResult, RosterEntry, Signup, User } from '../domain/CampusModels';
-
-// The emulator reaches the host service through hdc rport tcp:18080 tcp:18080.
-const SERVER_BASE: string = 'http://127.0.0.1:18080';
+import { Activity, Club, CreateResult, OpResult, RosterEntry, Signup, SignupHistoryEntry, User } from '../domain/CampusModels';
+import { API_BASE_URL } from '../config/AppConfig';
 const TOKEN_ALIAS: string = 'campus_session_token';
 
 interface ActivitySnapshot extends Activity {
@@ -18,6 +16,7 @@ interface CampusSnapshot {
   clubs: Club[];
   activities: ActivitySnapshot[];
   mySignups: Signup[];
+  productionMode: boolean;
 }
 
 interface ApiResponse {
@@ -29,6 +28,7 @@ interface ApiResponse {
   snapshot?: CampusSnapshot;
   roster?: RosterEntry[];
   users?: User[];
+  records?: SignupHistoryEntry[];
 }
 
 interface RosterResult {
@@ -45,13 +45,21 @@ export interface AdminUsersResult {
   users: User[];
 }
 
+export interface SignupHistoryResult {
+  ok: boolean;
+  code: string;
+  message: string;
+  records: SignupHistoryEntry[];
+}
+
 interface HttpReply {
   status: number;
   text: string;
+  sequence: number;
 }
 
 function emptySnapshot(): CampusSnapshot {
-  return { user: null, clubs: [], activities: [], mySignups: [] };
+  return { user: null, clubs: [], activities: [], mySignups: [], productionMode: false };
 }
 
 function asciiBytes(text: string): Uint8Array {
@@ -74,6 +82,8 @@ class CampusStoreImpl {
   private snapshot: CampusSnapshot = emptySnapshot();
   private token: string = '';
   private notice: string = '';
+  private requestSequence: number = 0;
+  private appliedSnapshotSequence: number = 0;
 
   async init(): Promise<void> {
     this.snapshot = emptySnapshot();
@@ -90,6 +100,7 @@ class CampusStoreImpl {
         const parsed = JSON.parse(reply.text) as ApiResponse;
         if (parsed.ok && parsed.snapshot !== undefined) {
           this.snapshot = parsed.snapshot;
+          this.appliedSnapshotSequence = reply.sequence;
         }
       }
     } catch (error) {
@@ -102,6 +113,10 @@ class CampusStoreImpl {
     const message = this.notice;
     this.notice = '';
     return message;
+  }
+
+  isProductionMode(): boolean {
+    return this.snapshot.productionMode === true;
   }
 
   private async loadStoredToken(): Promise<string> {
@@ -152,6 +167,7 @@ class CampusStoreImpl {
 
   private async requestRaw(route: string, method: http.RequestMethod, body: string,
     useAuth: boolean): Promise<HttpReply> {
+    const sequence = ++this.requestSequence;
     const httpRequest = http.createHttp();
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -172,24 +188,26 @@ class CampusStoreImpl {
       if (body.length > 0) {
         options.extraData = body;
       }
-      const response: http.HttpResponse = await httpRequest.request(SERVER_BASE + route, options);
+      const response: http.HttpResponse = await httpRequest.request(API_BASE_URL + route, options);
       const status: number = response.responseCode as number;
       const text: string = response.result as string;
       if (useAuth && status === 401) {
         this.token = '';
         this.snapshot = emptySnapshot();
+        this.appliedSnapshotSequence = this.requestSequence;
         this.notice = '登录已失效，请重新登录';
         await this.removeStoredToken();
       }
-      return { status: status, text: text };
+      return { status: status, text: text, sequence: sequence };
     } finally {
       httpRequest.destroy();
     }
   }
 
-  private applySnapshot(parsed: ApiResponse): void {
-    if (parsed.ok && parsed.snapshot !== undefined) {
+  private applySnapshot(parsed: ApiResponse, sequence: number): void {
+    if (sequence > this.appliedSnapshotSequence && parsed.ok && parsed.snapshot !== undefined) {
       this.snapshot = parsed.snapshot;
+      this.appliedSnapshotSequence = sequence;
     }
   }
 
@@ -295,7 +313,7 @@ class CampusStoreImpl {
       const parsed = JSON.parse(reply.text) as ApiResponse;
       if (reply.status === 200 && parsed.ok && parsed.token !== undefined) {
         this.token = parsed.token;
-        this.applySnapshot(parsed);
+        this.applySnapshot(parsed, reply.sequence);
         await this.saveStoredToken(this.token);
       }
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
@@ -314,7 +332,7 @@ class CampusStoreImpl {
       const parsed = JSON.parse(reply.text) as ApiResponse;
       if (reply.status === 201 && parsed.ok && parsed.token !== undefined) {
         this.token = parsed.token;
-        this.applySnapshot(parsed);
+        this.applySnapshot(parsed, reply.sequence);
         await this.saveStoredToken(this.token);
       }
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
@@ -334,8 +352,27 @@ class CampusStoreImpl {
     }
     this.token = '';
     this.snapshot = emptySnapshot();
+    this.appliedSnapshotSequence = this.requestSequence;
     this.notice = '';
     await this.removeStoredToken();
+  }
+
+  async deleteOwnAccount(password: string): Promise<OpResult> {
+    try {
+      const body = 'password=' + encodeURIComponent(password);
+      const reply = await this.requestRaw('/api/account/delete', http.RequestMethod.POST, body, true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      if (reply.status === 200 && parsed.ok) {
+        this.token = '';
+        this.snapshot = emptySnapshot();
+        this.appliedSnapshotSequence = this.requestSequence;
+        this.notice = '';
+        await this.removeStoredToken();
+      }
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
+    }
   }
 
   async resetDemo(): Promise<OpResult> {
@@ -363,7 +400,7 @@ class CampusStoreImpl {
       const route = '/api/signup?activityId=' + encodeURIComponent(activityId);
       const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
       const parsed = JSON.parse(reply.text) as ApiResponse;
-      this.applySnapshot(parsed);
+      this.applySnapshot(parsed, reply.sequence);
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
     } catch (error) {
       return this.networkError();
@@ -379,7 +416,7 @@ class CampusStoreImpl {
       const route = '/api/cancel?activityId=' + encodeURIComponent(activityId);
       const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
       const parsed = JSON.parse(reply.text) as ApiResponse;
-      this.applySnapshot(parsed);
+      this.applySnapshot(parsed, reply.sequence);
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
     } catch (error) {
       return this.networkError();
@@ -399,7 +436,7 @@ class CampusStoreImpl {
         '&capacity=' + encodeURIComponent(capacity.toString());
       const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
       const parsed = JSON.parse(reply.text) as ApiResponse;
-      this.applySnapshot(parsed);
+      this.applySnapshot(parsed, reply.sequence);
       return { ok: parsed.ok, code: parsed.code, message: parsed.message, activityId: '' };
     } catch (error) {
       return { ok: false, code: 'network_error', message: '连接服务失败，请确认服务已启动', activityId: '' };
@@ -429,7 +466,7 @@ class CampusStoreImpl {
       const route = '/api/roster/remove?signupId=' + encodeURIComponent(signupId);
       const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
       const parsed = JSON.parse(reply.text) as ApiResponse;
-      this.applySnapshot(parsed);
+      this.applySnapshot(parsed, reply.sequence);
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
     } catch (error) {
       return this.networkError();
@@ -456,7 +493,7 @@ class CampusStoreImpl {
         '&role=' + encodeURIComponent(role);
       const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
       const parsed = JSON.parse(reply.text) as ApiResponse;
-      this.applySnapshot(parsed);
+      this.applySnapshot(parsed, reply.sequence);
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
     } catch (error) {
       return this.networkError();
@@ -470,10 +507,52 @@ class CampusStoreImpl {
         '&userId=' + encodeURIComponent(userId);
       const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
       const parsed = JSON.parse(reply.text) as ApiResponse;
-      this.applySnapshot(parsed);
+      this.applySnapshot(parsed, reply.sequence);
       return { ok: parsed.ok, code: parsed.code, message: parsed.message };
     } catch (error) {
       return this.networkError();
+    }
+  }
+
+  async createClub(name: string, intro: string, accent: string): Promise<OpResult> {
+    try {
+      const route = '/api/admin/clubs?name=' + encodeURIComponent(name) +
+        '&intro=' + encodeURIComponent(intro) +
+        '&accent=' + encodeURIComponent(accent);
+      const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      this.applySnapshot(parsed, reply.sequence);
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
+    }
+  }
+
+  async dissolveClub(clubId: string): Promise<OpResult> {
+    try {
+      const route = '/api/admin/clubs/dissolve?clubId=' + encodeURIComponent(clubId);
+      const reply = await this.requestRaw(route, http.RequestMethod.POST, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      this.applySnapshot(parsed, reply.sequence);
+      return { ok: parsed.ok, code: parsed.code, message: parsed.message };
+    } catch (error) {
+      return this.networkError();
+    }
+  }
+
+  async listSignupHistory(query: string, state: string, activityId: string): Promise<SignupHistoryResult> {
+    try {
+      const route = '/api/signup-history?query=' + encodeURIComponent(query) +
+        '&state=' + encodeURIComponent(state) +
+        '&activityId=' + encodeURIComponent(activityId);
+      const reply = await this.requestRaw(route, http.RequestMethod.GET, '', true);
+      const parsed = JSON.parse(reply.text) as ApiResponse;
+      if (parsed.ok && parsed.records !== undefined) {
+        return { ok: true, code: parsed.code, message: parsed.message, records: parsed.records };
+      }
+      return { ok: false, code: parsed.code, message: parsed.message, records: [] };
+    } catch (error) {
+      return { ok: false, code: 'network_error', message: '连接服务失败，请确认服务已启动', records: [] };
     }
   }
 }

@@ -1,7 +1,7 @@
 {
   "app": {
-    "bundleName": "com.example.campushub",
-    "vendor": "example",
+    "bundleName": "com.ljlr123.campushub",
+    "vendor": "ljlr123",
     "versionCode": 1000000,
     "versionName": "1.0.0",
     "icon": "$media:layered_image",
