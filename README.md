@@ -91,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run-cangjie.ps1
 - **仓库跟踪的仍是 unsigned HAP**：`deliverables/campus-hub-unsigned.hap`，供 HarmonyOS 模拟器使用；不能当作真机包。
 - 本机已用 `devecocli signature generate` 为当前工程生成自动调试签名：`app/build-profile.json5` 已写入本地签名配置，签名材料（`.p12/.csr/.cer/.p7b`）位于当前用户目录的 `.ohos\config` 下。这一步不需要安装 DevEco Studio GUI。
 - 已构建 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 823,857 字节），并在工作区复制为 `deliverables\campus-hub-signed-emulator.hap`。它是 **debug 签名**的调试包，不是发布包。
-- 官方 `hap-sign-tool` 已校验签名 HAP 的证书链和 Profile：`verify-app success`、`verify-profile success`；Profile 类型为 `debug`，有效期 2026-12-23 至 2027-12-23。该验证针对改包名前的旧构建；2026-12-30 已统一改为 `com.ljlr123.campushub` / vendor `ljlr123`，必须重新生成签名并构建验证，旧签名和旧 HAP 不可沿用。
+- 官方 `hap-sign-tool` 已校验 2026-12-30 新包名构建的签名 HAP：`verify-app success`、`verify-profile success`；Profile 类型为 `debug`，bundle-name 为 `com.ljlr123.campushub`，有效期 2026-12-29 至 2027-12-29。旧包名签名和旧 HAP 不再适用。
 - **限制**：该 Profile 的 `device-ids` 只有当前模拟器 `127.0.0.1:5555` 的 UDID。它不是可用于任意真机的包，也没有在真机安装。用 `hdc install -r` 覆盖模拟器现有 unsigned 安装时返回 `install sign info inconsistent`；没有卸载重装，因此 signed 包的安装和签名后的 Asset Store Kit 行为尚未验证。
 - 要为真机签名，需要通过 USB 连接已开启调试的 HarmonyOS 手机，再在 `app` 目录重新执行 `devecocli signature generate --product default` 生成绑定该手机 UDID 的 Profile，然后重新 `scripts\build-app.ps1`；手动签名或正式发布仍需华为开发者账号的证书和 Profile。
 - `app/build-profile.json5` 当前含本机路径等签名信息，属于未提交改动；不要提交或推送它。`.p12/.p7b`、`campus-hub-signed-emulator.hap` 也不应提交；signed-emulator HAP 已被 `*.hap` gitignore，不包含在 `campus-mvp-source.zip` 中。

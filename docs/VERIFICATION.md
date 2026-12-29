@@ -27,7 +27,7 @@
 
 - 本机 `devecocli auth status` 已登录华为开发者账号且团队有效；在 `app` 目录执行 `devecocli signature generate --product default` 成功，自动写入本机 `app/build-profile.json5` 的 `signingConfigs`，签名材料位于当前用户目录 `.ohos\config`。该配置是未提交的本地改动，含本机签名信息，不应提交或推送。
 - 构建产出 `app\entry\build\default\outputs\default\entry-default-signed.hap`（本轮 823,857 字节，SHA-256 `D25C0B697F44D47EFD5AB3D52A0D0957C58FD84D832E0B20969C6DABD0C6FFB7`），并复制为 `deliverables\campus-hub-signed-emulator.hap`（`*.hap` 被 gitignore，不进入 Git/源码 zip）。
-- 官方 `hap-sign-tool.jar verify-app`：`verify-app success`；`verify-profile`：`verifiedPassed=True`。Profile 类型为 `debug`，有效期 2026-12-23 至 2027-12-23。该验证针对改包名前的旧构建；2026-12-30 已统一改为 `com.ljlr123.campushub` / vendor `ljlr123`，必须重新生成签名并构建验证。
+- 官方 `hap-sign-tool.jar verify-app`：`verify-app success`；`verify-profile`：`verifiedPassed=True`。Profile 类型为 `debug`，bundle-name 为 `com.ljlr123.campushub`，有效期 2026-12-29 至 2027-12-29。这是 2026-12-30 改包名后重新生成签名并构建的结果。
 - Profile 的 `debug-info.device-ids` 只有 1 项；用 `hdc shell bm get --udid` 取到的当前模拟器 `127.0.0.1:5555` UDID 与该值一致。**这个 signed HAP 是绑定模拟器的调试签名包，不是通用真机包。**
 - 尝试 `hdc -t 127.0.0.1:5555 install -r entry-default-signed.hap` 时返回 `failed to install bundle. code:9568332 error: install sign info inconsistent`（模拟器上已有 unsigned 安装，签名信息不一致）；没有执行卸载重装。因此 signed HAP 的安装、启动、签名后 Asset Store Kit 会话恢复都**未验证**，当前模拟器仍保留原 unsigned 安装。
 - 真机使用需要在手机上开启开发者模式/USB 调试并通过 USB 连接后，重新执行 `signature generate`（让 Profile 绑定该真机 UDID；工具需要时加 `--force`）再构建；手动/正式发布需另用华为开发者证书和 Profile。
@@ -145,3 +145,11 @@
 - 最终临时方案：Caddy 配置 `https://47.109.198.253` + `default_sni 47.109.198.253` + Let's Encrypt `shortlived` profile，成功签发公网 IP 证书（SAN 为 IP `47.109.198.253`，issuer Let's Encrypt，有效期 2026-12-27T15:41:30Z 至 2027-01-03T07:41:29Z），Caddy 自动续期。任务 `CampusCaddy` 已设为开机自启且重启后 Running。HTTP 请求返回 308 到 HTTPS；`GET https://47.109.198.253/api/health` 200、未授权 `/api/snapshot` 401、管理员 HTTPS 登录/登出成功、带 Bearer 的 snapshot 成功。
 - 远程管理：按用户要求尝试 WinRM 后因本机客户端权限/凭据问题暂未使用；最终启用 Windows OpenSSH Server，使用 ed25519 公钥认证，安全组 22/5985 都只放当前管理出口 IP `1.85.33.71/32`。SSH 公钥登录验证成功，随后 WinRM 服务停止并设为 Disabled。私钥只在被 `.gitignore` 排除的 `local-only/secrets/deploy-key/` 中，未进 Git。
 - 仍未完成/不代表已完成：没有正式 ICP 备案域名，当前 IP 证书是临时方案；没有正式 release 签名、真机安装验证、隐私政策定稿、应用市场材料或审核；没有恢复演练、公网压测、IP rate limiting 或完整 SQL 参数化。2C2G 内存余量小，不能据此宣称长期稳定。
+
+## 2026-12-30 新包名重签与构建
+
+- 应用配置已改为 `bundleName=com.ljlr123.campushub`、`vendor=ljlr123`（`app/AppScope/app.json5`）；旧包名只留在未改写的本机签名备份中。
+- 重签前把旧本机 `build-profile.json5` 和 `.ohos\config` 签名材料备份到 `local-only/backups/signing-before-rename-20261230-003120`（该目录被 `.gitignore` 排除）。使用已登录的华为开发者账号执行 `devecocli signature generate --team-id <team-id> --product default --force`，自动重写本机签名配置，没有改远程服务器和数据库。
+- 2026-12-30 执行 `scripts/build-app.ps1`：`BUILD SUCCESSFUL in 7 s 796 ms`，新产物 `entry-default-signed.hap` 859,946 字节、`entry-default-unsigned.hap` 820,027 字节。signed HAP 的 SHA-256 为 `9E33620F16F05AAB9DE96D5E8C61CE990220A1AC998F673715B57552AB66F187`。`pack.info` 的 `summary.app.bundleName` 已变为 `com.ljlr123.campushub`。
+- 官方 `hap-sign-tool.jar verify-app` 返回 `verify-app success`，`verify-profile` 返回 `verifiedPassed=True` / `verify-profile success`；提取的 Profile 显示 `bundle-name=com.ljlr123.campushub`、类型 `debug`、有效期 2026-12-29 16:24:55 至 2027-12-29 16:24:55。旧签名和旧 HAP 对新包名不再适用。
+- **未完成安装验证**：启动 CampusPhone 失败，报错 `The system image file HarmonyOS 7.0.0(26.0.1) cannot be found, download it again.`；因此虽然新 HAP 已构建和通过签名校验，尚未安装到模拟器，也没有重新做登录/会话/界面验证。旧 nova 5i Pro 是 Android 10/EMUI 13（ADB device），不是 HarmonyOS NEXT，不能作为本 HAP 的真机。
