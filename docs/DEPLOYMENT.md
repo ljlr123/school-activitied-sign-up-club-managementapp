@@ -100,7 +100,7 @@ Get-NetTCPConnection -State Listen -LocalPort 18080
 - `app/entry/src/main/ets/config/AppConfig.ets` 的 `DEVELOPMENT_API_BASE_URL` 保持 `http://127.0.0.1:18080`（模拟器 + hdc rport）。
 - `RELEASE_API_BASE_URL` 当前已指向临时 `https://47.109.198.253`（IP 证书）。有备案域名后请改成 `https://api.<你的域名>`；IP 证书是短周期临时方案，不是正式备案域名的替代品。
 - `AppConfig` 根据 Hvigor 生成的 `BuildProfile.DEBUG` 自动选地址，不需手工改 `CampusStore`。
-- 在 `app` 目录用 `devecocli build --product default --modules entry --build-mode release` 构建 release 包；必须换成华为开发者账号的正式 release 证书/Profile 并绑定真机验证，不能拿模拟器 debug 签名 HAP 当正式包。
+- 在 `app` 目录用 `devecocli build --product release --modules entry --build-mode release` 构建 release 包；release 签名配置和密钥材料只在本机 `build-profile.json5` / `local-only`（不入库），必须配置华为开发者账号的正式 release 证书/Profile，不能拿模拟器 debug 签名 HAP 当正式包。
 - 正式包提交前，按 `docs/RELEASE_CHECKLIST.md` 处理包名、签名、隐私政策、审核账号和备案等外部事项。
 
 ## 4. 备份与恢复

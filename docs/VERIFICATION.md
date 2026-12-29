@@ -131,7 +131,7 @@
 ### 未验证/仍待完成（截至 2026-12-26；12-28 的实际部署见下节）
 
 - 正式公网域名、DNS、云主机、HTTPS 证书、Windows 服务和 Caddy 启动；只在仓库提供了模板与脚本。
-- 正式 release 证书/Profile、真机安装、真机 Asset Store 会话恢复、应用市场审核/备案；当前签名包仍是绑定模拟器的 debug signed HAP。
+- 正式 release 证书/Profile、真机安装、真机 Asset Store 会话恢复、应用市场审核/备案；截至 2026-12-26 签名包仍是绑定模拟器的 debug signed HAP（2026-12-30 已补做 Release 签名，见后）。
 - 正式隐私政策的运营主体、邮箱和发布日期未填写；`docs/PRIVACY_POLICY.md` / `USER_AGREEMENT.md` 是待定稿模板。
 - 应用层 IP rate limiting、完整 SQL 参数化、真正优雅关闭与深健康检查未在本轮完成；`README.md` 和 `docs/RELEASE_CHECKLIST.md` 已列出。
 
@@ -144,7 +144,7 @@
 - 公网 HTTPS：使用 Caddy 2.11.9（官方 GitHub release SHA-512 与 checksums.txt 吻合）作为反向代理，本地监听 `127.0.0.1:18080` 不变。`sslip.io` 域名在 HTTP 80 被阿里云的“Non-compliance ICP Filing”拦截，ACME HTTP-01 失败，因此没有采用该域名。
 - 最终临时方案：Caddy 配置 `https://47.109.198.253` + `default_sni 47.109.198.253` + Let's Encrypt `shortlived` profile，成功签发公网 IP 证书（SAN 为 IP `47.109.198.253`，issuer Let's Encrypt，有效期 2026-12-27T15:41:30Z 至 2027-01-03T07:41:29Z），Caddy 自动续期。任务 `CampusCaddy` 已设为开机自启且重启后 Running。HTTP 请求返回 308 到 HTTPS；`GET https://47.109.198.253/api/health` 200、未授权 `/api/snapshot` 401、管理员 HTTPS 登录/登出成功、带 Bearer 的 snapshot 成功。
 - 远程管理：按用户要求尝试 WinRM 后因本机客户端权限/凭据问题暂未使用；最终启用 Windows OpenSSH Server，使用 ed25519 公钥认证，安全组 22/5985 都只放当前管理出口 IP `1.85.33.71/32`。SSH 公钥登录验证成功，随后 WinRM 服务停止并设为 Disabled。私钥只在被 `.gitignore` 排除的 `local-only/secrets/deploy-key/` 中，未进 Git。
-- 仍未完成/不代表已完成：没有正式 ICP 备案域名，当前 IP 证书是临时方案；没有正式 release 签名、真机安装验证、隐私政策定稿、应用市场材料或审核；没有恢复演练、公网压测、IP rate limiting 或完整 SQL 参数化。2C2G 内存余量小，不能据此宣称长期稳定。
+- 截至 2026-12-28 仍未完成/不代表已完成：没有正式 ICP 备案域名，当前 IP 证书是临时方案；没有正式 release 签名、真机安装验证、隐私政策定稿、应用市场材料或审核；没有恢复演练、公网压测、IP rate limiting 或完整 SQL 参数化。2C2G 内存余量小，不能据此宣称长期稳定。2026-12-30 已补做 Release 签名，见下节。
 
 ## 2026-12-30 新包名重签与构建
 
@@ -153,3 +153,11 @@
 - 2026-12-30 执行 `scripts/build-app.ps1`：`BUILD SUCCESSFUL in 7 s 796 ms`，新产物 `entry-default-signed.hap` 859,946 字节、`entry-default-unsigned.hap` 820,027 字节。signed HAP 的 SHA-256 为 `9E33620F16F05AAB9DE96D5E8C61CE990220A1AC998F673715B57552AB66F187`。`pack.info` 的 `summary.app.bundleName` 已变为 `com.ljlr123.campushub`。
 - 官方 `hap-sign-tool.jar verify-app` 返回 `verify-app success`，`verify-profile` 返回 `verifiedPassed=True` / `verify-profile success`；提取的 Profile 显示 `bundle-name=com.ljlr123.campushub`、类型 `debug`、有效期 2026-12-29 16:24:55 至 2027-12-29 16:24:55。旧签名和旧 HAP 对新包名不再适用。
 - **未完成安装验证**：启动 CampusPhone 失败，报错 `The system image file HarmonyOS 7.0.0(26.0.1) cannot be found, download it again.`；因此虽然新 HAP 已构建和通过签名校验，尚未安装到模拟器，也没有重新做登录/会话/界面验证。旧 nova 5i Pro 是 Android 10/EMUI 13（ADB device），不是 HarmonyOS NEXT，不能作为本 HAP 的真机。
+
+## 2026-12-30 发布证书与 Release HAP
+
+- 在本机 `local-only/secrets/release-signing/` 生成独立的发布密钥库 `campushub-release.p12` 和 CSR（EC 256，alias `campushub-release`）；CSR 上传 AGC 后，取得发布证书 `campushub-release-profile.cer` 和发布 Profile `campushub-release-profileRelease.p7b`。证书链叶子为 `CN="林家骏(...)\,Release"`（SHA-256 `84B3152D5EEBB51D25CB7138013DE0C9E25856ACE75D3C6C2356D697C6FD8FA7`），Profile 验证 `verifiedPassed=True`、类型 `release`、bundleName `com.ljlr123.campushub`。
+- 本机 `app/build-profile.json5` 增加 `release` signingConfig 和 `release` product（debug 配置保留）；hvigor 要求密码为 devecocli 的 AES-128-GCM 加密十六进制格式，因此按同一格式在 Release 签名目录生成 `material` 并写入加密后的 store/key password。密码明文和 material 只在 `local-only`，不入 Git。
+- `devecocli build --product release --modules entry --build-mode release`：`BUILD SUCCESSFUL in 2 s 816 ms`。产物 `app/entry/build/release/outputs/default/entry-default-signed.hap`，371,848 字节，SHA-256 `855086FEB10705DD8FA7BA1BD5AC7B2DE169DDFBD323200384AC7CFC99ACDEAA`。
+- `hap-sign-tool.jar verify-app` 返回 `verify-app success`，`verify-profile` 返回 `verifiedPassed=True`；Profile 类型 `release`、bundleName `com.ljlr123.campushub`、distribution `app_gallery`。Release signed HAP 已复制到 `deliverables/campus-hub-signed-release.hap`（`*.hap` 规则例外，可随仓库交付）。
+- 尚未在任何真机、云手机或模拟器安装此 Release HAP（模拟器镜像缺失，真机仅 Android/EMUI），因此没有把签名校验说成运行验证或上架完成。

@@ -32,8 +32,9 @@
 - [x] 2026-12-30 用新包名重新生成调试签名并构建：`verify-app success`、`verify-profile success`，Profile 的 bundle-name 和 HAP 的 `pack.info` 均为 `com.ljlr123.campushub`。
 - [ ] 将新 HAP 安装到设备并重新做界面/会话验证；当前 CampusPhone 镜像缺失，尚未安装验证，需确认旧包名安装的清理或共存。
 - [ ] 正式版本 `versionName`/`versionCode` 和商店展示材料。
-- [ ] 华为开发者账号的正式 release 证书与 Profile；不能使用仅绑定模拟器 UDID 的 debug signed HAP。
-- [ ] release HAP 通过 `verify-app`；在至少一台真机安装并验证注册、登录、HTTPS 网络、报名/取消、管理员、注销、强停后 Asset Store 会话恢复。
+- [x] 华为开发者账号的正式 release 证书与发布 Profile；已用于签名 Release HAP，密钥材料和密码只在本机 `local-only`，不入库。
+- [x] Release HAP 通过 `verify-app`、`verify-profile`：类型 `release`，bundleName `com.ljlr123.campushub`，distribution `app_gallery`。
+- [ ] 在至少一台真机或云手机安装并验证注册、登录、HTTPS 网络、报名/取消、管理员、注销、强停后 Asset Store 会话恢复。
 - [ ] 填写并发布隐私政策（运营主体、联系邮箱、生效日期）；隐私政策 HTTPS URL 已在应用市场填写。`docs/PRIVACY_POLICY.md`、`docs/USER_AGREEMENT.md` 当前是待定稿模板。
 - [ ] 应用市场所需的隐私标签、权限说明、应用简介、截图、审核用演示账号和联系方式。
 - [ ] 中国大陆适用的 APP 备案/ICP 备案等主体合规事项，按最新官方要求核对。
